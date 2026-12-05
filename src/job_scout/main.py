@@ -39,6 +39,15 @@ def main(argv: list[str] | None = None) -> int:
     logger = logging.getLogger("job_scout")
     settings = load_settings()
 
+    if args.dry_run:
+        raw_jobs = collect_all(settings.companies_path)
+        filtered, stats = classify_and_filter(raw_jobs, max_age_days=settings.max_job_age_days)
+        logger.info("Filter stats: %s", stats)
+        print("Filter stats:", stats)
+        for j in filtered[:15]:
+            print(f"[{j.pre_score:3d}] {j.tier} | {j.freshness_tag:7s} | {j.company} — {j.title} ({j.location}) | {j.url}")
+        return 0
+
     db = JobDB(settings.db_path)
     try:
         if args.stats:
@@ -79,12 +88,6 @@ def main(argv: list[str] | None = None) -> int:
         filtered, stats = classify_and_filter(raw_jobs, max_age_days=settings.max_job_age_days)
         logger.info("Filter stats: %s", stats)
 
-        if args.dry_run:
-            print("Filter stats:", stats)
-            for j in filtered[:15]:
-                print(f"[{j.pre_score:3d}] {j.tier} | {j.freshness_tag:7s} | {j.company} — {j.title} ({j.location}) | {j.url}")
-            return 0
-
         new_jobs = db.insert_new_jobs(filtered)
         logger.info("New unique jobs inserted: %d (out of %d filtered)", len(new_jobs), len(filtered))
 
@@ -106,7 +109,11 @@ def main(argv: list[str] | None = None) -> int:
             notified = send_ntfy_summary(new_jobs, eval_map, stats, settings)
             if notified:
                 db.mark_notified(notified)
-            send_email_digest(md_path, settings, len(notified))
+            high_score_count = sum(
+                1 for j in new_jobs
+                if (eval_map[j.job_key].score if j.job_key in eval_map else j.pre_score) >= settings.min_notify_score
+            )
+            send_email_digest(md_path, settings, high_score_count)
 
         ping_uptime_kuma(settings, msg=f"OK fetched={stats['total_fetched']} new={len(new_jobs)}")
         logger.info("Run complete. DB summary: %s", db.summary_counts())

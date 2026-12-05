@@ -28,10 +28,39 @@ US_ONLY_RE = re.compile(
     re.IGNORECASE,
 )
 
-US_LOCATION_RE = re.compile(
-    r"(\b(san francisco|sf|new york|nyc|seattle|austin|boston|los angeles|chicago|mountain view|palo alto|menlo park|cupertino|sunnyvale|cambridge,\s*us|united states|usa|us/canada|u\.s\./canada)\b|,\s*(AL|AK|AZ|AR|CA|CO|CT|DE|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY)\b)",
+US_CITY_OR_COUNTRY_RE = re.compile(
+    r"\b(san francisco|sf|new york|nyc|seattle|austin|boston|los angeles|chicago|mountain view|palo alto|menlo park|cupertino|sunnyvale|cambridge,\s*us|united states|usa|us/canada|u\.s\./canada)\b",
     re.IGNORECASE,
 )
+
+# Case-sensitive 2-letter US state codes after a comma (excludes ambiguous ISO country codes like DE unless US context)
+US_STATE_CODE_RE = re.compile(
+    r",\s*(AL|AK|AZ|AR|CA|CO|CT|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY)\b"
+)
+
+GERMANY_OR_EU_DE_RE = re.compile(
+    r"\b(germany|deutschland|berlin|munich|münchen|hamburg|frankfurt|cologne|köln|stuttgart|düsseldorf|leipzig|dresden|europe|eu|emea)\b|^(remote[,\s\-]+de|de)$",
+    re.IGNORECASE,
+)
+
+US_DELAWARE_RE = re.compile(
+    r",\s*DE(?:\s*,\s*(?:US|USA|United States))?\b"
+)
+
+
+def is_us_location(loc: str) -> bool:
+    if not loc:
+        return False
+    if US_CITY_OR_COUNTRY_RE.search(loc):
+        return True
+    if US_STATE_CODE_RE.search(loc):
+        # Avoid matching non-US ISO country codes like "Bengaluru, IN" or "Toronto, ON"
+        if re.search(r"\b(india|bengaluru|bangalore|hyderabad|mumbai|delhi|pune)\b", loc, re.IGNORECASE):
+            return False
+        return True
+    if US_DELAWARE_RE.search(loc) and not GERMANY_OR_EU_DE_RE.search(loc):
+        return True
+    return False
 
 HIGH_EXP_RE = re.compile(
     r"\b([4-9]|1\d)\+?\s*(years?|yrs?)\s+(of\s+)?(experience|professional|industry|software|engineering|ml|python|backend|full[- ]?stack)",
@@ -170,7 +199,7 @@ def classify_and_filter(
             EMEA_GLOBAL_RE.search(loc) or not loc or "worldwide" in loc_lower or "anywhere" in loc_lower or "emea" in " ".join(job.tags).lower() or "global" in " ".join(job.tags).lower() or "eu" in " ".join(job.tags).lower()
         ):
             # Exclude US-based locations (H-1B lottery makes new-grad direct US on-site unrealistic) unless explicitly worldwide/EMEA
-            if US_LOCATION_RE.search(loc) and "worldwide" not in loc_lower and "emea" not in loc_lower and "europe" not in loc_lower and "global" not in loc_lower:
+            if is_us_location(loc) and "worldwide" not in loc_lower and "emea" not in loc_lower and "europe" not in loc_lower and "global" not in loc_lower:
                 stats["dropped_us_only"] += 1
                 continue
             # Exclude single-country non-TR locations (e.g. "Remote, Poland" or "United Kingdom") unless visa/relocation is offered

@@ -104,41 +104,47 @@ def send_ntfy_summary(
     top_hits.sort(key=score_of, reverse=True)
     notified_keys: List[str] = []
 
-    with httpx.Client(timeout=10.0) as client:
-        if top_hits:
-            lines = []
-            for j in top_hits[:5]:
-                sc = score_of(j)
-                ev = eval_map.get(j.job_key)
-                tier = (ev.tier if ev else j.tier).split(" ")[0] + " " + (ev.tier if ev else j.tier).split(" ")[1]
-                lines.append(f"[{sc}] {j.company} - {j.title} ({tier}, {j.freshness_tag})\n{j.url}")
-                notified_keys.append(j.job_key)
+    try:
+        with httpx.Client(timeout=10.0) as client:
+            if top_hits:
+                lines = []
+                for j in top_hits[:5]:
+                    sc = score_of(j)
+                    ev = eval_map.get(j.job_key)
+                    raw_tier = (ev.tier if ev else j.tier) or ""
+                    tier_parts = raw_tier.split()
+                    tier = " ".join(tier_parts[:2]) if tier_parts else "N/A"
+                    lines.append(f"[{sc}] {j.company} - {j.title} ({tier}, {j.freshness_tag})\n{j.url}")
+                    notified_keys.append(j.job_key)
 
-            title = f"job-scout: {len(top_hits)} yeni yuksek puanli ilan"
-            body = "\n\n".join(lines)
-            resp = client.post(
-                settings.ntfy_url,
-                content=body.encode("utf-8"),
-                headers={
-                    "Title": title,
-                    "Priority": "high" if any(score_of(j) >= 85 for j in top_hits) else "default",
-                    "Tags": "briefcase,dart",
-                    "Click": top_hits[0].url,
-                },
-            )
-            logger.info("ntfy sent (%s): %d top hits", resp.status_code, len(top_hits))
-        else:
-            title = "job-scout: tarama tamamlandi"
-            body = (
-                f"Taranan: {stats.get('total_fetched', 0)} | Filtreyi gecen: {stats.get('kept', 0)} | "
-                f"Yeni: {len(jobs)} | >={settings.min_notify_score} puan: 0"
-            )
-            resp = client.post(
-                settings.ntfy_url,
-                content=body.encode("utf-8"),
-                headers={"Title": title, "Priority": "low", "Tags": "mag"},
-            )
-            logger.info("ntfy quiet summary sent (%s)", resp.status_code)
+                title = f"job-scout: {len(top_hits)} yeni yuksek puanli ilan"
+                body = "\n\n".join(lines)
+                resp = client.post(
+                    settings.ntfy_url,
+                    content=body.encode("utf-8"),
+                    headers={
+                        "Title": title,
+                        "Priority": "high" if any(score_of(j) >= 85 for j in top_hits) else "default",
+                        "Tags": "briefcase,dart",
+                        "Click": top_hits[0].url,
+                    },
+                )
+                logger.info("ntfy sent (%s): %d top hits", resp.status_code, len(top_hits))
+            else:
+                title = "job-scout: tarama tamamlandi"
+                body = (
+                    f"Taranan: {stats.get('total_fetched', 0)} | Filtreyi gecen: {stats.get('kept', 0)} | "
+                    f"Yeni: {len(jobs)} | >={settings.min_notify_score} puan: 0"
+                )
+                resp = client.post(
+                    settings.ntfy_url,
+                    content=body.encode("utf-8"),
+                    headers={"Title": title, "Priority": "low", "Tags": "mag"},
+                )
+                logger.info("ntfy quiet summary sent (%s)", resp.status_code)
+    except Exception as exc:
+        logger.error("ntfy notification failed: %s", exc)
+        return []
 
     return notified_keys
 
@@ -213,7 +219,13 @@ def push_to_google_sheets(
             resp = client.post(settings.sheets_webhook_url, json=payload)
             logger.info("Sheets webhook response (%s): %s", resp.status_code, resp.text[:200])
             if resp.status_code == 200:
-                return len(rows)
+                try:
+                    data = resp.json()
+                    if data.get("ok") is True:
+                        return len(rows)
+                    logger.error("Sheets webhook rejected payload: %s", data)
+                except ValueError:
+                    logger.error("Sheets webhook returned non-JSON response: %s", resp.text[:200])
     except Exception as exc:
         logger.error("Sheets webhook push failed: %s", exc)
     return 0
