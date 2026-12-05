@@ -1,0 +1,11 @@
+[Unit]
+Description=Run job-scout twice daily (09:15 before focus block & 18:00)
+
+[Timer]
+OnCalendar=*-*-* 09:15:00
+OnCalendar=*-*-* 18:00:00
+RandomizedDelaySec=180
+Persistent=true
+
+[Install]
+WantedBy=timers.target

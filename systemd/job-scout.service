@@ -1,0 +1,12 @@
+[Unit]
+Description=job-scout HITL AI/ML Job Discovery Run
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/job-scout
+Environment=PYTHONPATH=%h/job-scout/src
+ExecStart=%h/job-scout/.venv/bin/python -m job_scout
+Nice=10
+MemoryMax=300M

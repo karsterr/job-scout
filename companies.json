@@ -1,0 +1,69 @@
+{
+  "greenhouse": [
+    {"name": "GitLab", "slug": "gitlab", "region": "global-remote"},
+    {"name": "Canonical", "slug": "canonical", "region": "global-remote"},
+    {"name": "Elastic", "slug": "elastic", "region": "emea-remote"},
+    {"name": "Cloudflare", "slug": "cloudflare", "region": "emea-global"},
+    {"name": "Grafana Labs", "slug": "grafanalabs", "region": "emea-remote"},
+    {"name": "Databricks", "slug": "databricks", "region": "emea-global"},
+    {"name": "Datadog", "slug": "datadog", "region": "emea-global"},
+    {"name": "Wikimedia", "slug": "wikimedia", "region": "global-remote"},
+    {"name": "Stability AI", "slug": "stabilityai", "region": "emea-remote"},
+    {"name": "Wise", "slug": "wise", "region": "eu-relocation"},
+    {"name": "Adyen", "slug": "adyen", "region": "eu-relocation"},
+    {"name": "N26", "slug": "n26", "region": "eu-relocation"},
+    {"name": "Monzo", "slug": "monzo", "region": "eu-uk"},
+    {"name": "Wolt", "slug": "wolt", "region": "eu-relocation"},
+    {"name": "Celonis", "slug": "celonis", "region": "eu-relocation"},
+    {"name": "JetBrains", "slug": "jetbrains", "region": "eu-relocation"},
+    {"name": "Tailscale", "slug": "tailscale", "region": "global-remote"},
+    {"name": "Vercel", "slug": "vercel", "region": "global-remote"},
+    {"name": "Together AI", "slug": "togetherai", "region": "global-ai"},
+    {"name": "Lightning AI", "slug": "lightningai", "region": "global-ai"},
+    {"name": "Peak", "slug": "peak", "region": "tr"}
+  ],
+  "lever": [
+    {"name": "Insider", "slug": "insiderone", "region": "tr-global"},
+    {"name": "Trendyol", "slug": "trendyol", "region": "tr"},
+    {"name": "Midas", "slug": "getmidas", "region": "tr"},
+    {"name": "Dream Games", "slug": "dreamgames", "region": "tr"},
+    {"name": "Picus Security", "slug": "picus", "region": "tr-global"},
+    {"name": "Commencis", "slug": "commencis", "region": "tr"},
+    {"name": "Iyzico", "slug": "iyzico", "region": "tr"},
+    {"name": "Spotify", "slug": "spotify", "region": "eu-relocation"},
+    {"name": "Palantir", "slug": "palantir", "region": "eu-global"}
+  ],
+  "ashby": [
+    {"name": "Cohere", "slug": "cohere", "region": "emea-global"},
+    {"name": "ElevenLabs", "slug": "elevenlabs", "region": "emea-remote"},
+    {"name": "Perplexity", "slug": "perplexity", "region": "global-ai"},
+    {"name": "Replit", "slug": "replit", "region": "global-ai"},
+    {"name": "PostHog", "slug": "posthog", "region": "emea-remote"},
+    {"name": "Supabase", "slug": "supabase", "region": "global-remote"},
+    {"name": "Linear", "slug": "linear", "region": "emea-remote"},
+    {"name": "DeepL", "slug": "deepl", "region": "eu-relocation"},
+    {"name": "LangChain", "slug": "langchain", "region": "global-ai"},
+    {"name": "ClickHouse", "slug": "clickhouse", "region": "emea-remote"},
+    {"name": "n8n", "slug": "n8n", "region": "eu-remote"},
+    {"name": "Docker", "slug": "docker", "region": "emea-remote"},
+    {"name": "Modal", "slug": "modal", "region": "global-ai"},
+    {"name": "Baseten", "slug": "baseten", "region": "global-ai"},
+    {"name": "Sentry", "slug": "sentry", "region": "emea-global"},
+    {"name": "Render", "slug": "render", "region": "global-remote"},
+    {"name": "Airbyte", "slug": "airbyte", "region": "global-remote"},
+    {"name": "Pinecone", "slug": "pinecone", "region": "global-ai"},
+    {"name": "Railway", "slug": "railway", "region": "global-remote"},
+    {"name": "Ollama", "slug": "ollama", "region": "global-ai"},
+    {"name": "Prefect", "slug": "prefect", "region": "global-ai"},
+    {"name": "LlamaIndex", "slug": "llamaindex", "region": "global-ai"},
+    {"name": "Weaviate", "slug": "weaviate", "region": "global-remote"}
+  ],
+  "workable": [
+    {"name": "Hugging Face", "slug": "huggingface", "region": "global-ai"}
+  ],
+  "feeds": {
+    "arbeitnow": true,
+    "remotive": true,
+    "remoteok": true
+  }
+}
