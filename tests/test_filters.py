@@ -278,3 +278,42 @@ def test_dedup_and_freshness_filtering() -> None:
     assert [j.external_id for j in kept] == ["a"]
     assert kept[0].freshness_tag == "<24h"
     assert stats["dropped_old"] == 1
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Intern Demo Experience & Applied AI",
+        "Applied Science Intern",
+        "Software Engineering Internship (Summer 2027)",
+        "Working Student - AI Engineering",
+        "Werkstudent Python Backend (m/w/d)",
+        "Praktikum Machine Learning",
+        "Software Developer Co-op",
+        "Yazılım Mühendisliği Stajyeri",
+        "Bilişim Staj Programı",
+        "İNTERN AI Engineer",
+    ],
+)
+def test_intern_and_student_titles_are_hard_dropped(title: str) -> None:
+    job = _job(external_id=title, title=title, location="Madrid, Spain", is_remote=False, tags=["eu-relocation"])
+    kept, stats = classify_and_filter([job], max_age_days=21)
+    assert kept == []
+    assert stats["dropped_intern"] == 1
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Internal Tools Software Engineer",
+        "International AI Platform Engineer",
+        "Associate Applied (AI) Value Engineer",
+        "Graduate Software Engineer",
+        "Software Engineer I (Backend)",
+    ],
+)
+def test_non_intern_similar_words_are_not_false_positives(title: str) -> None:
+    job = _job(external_id=title, title=title, location="Remote, EMEA", is_remote=True, tags=["emea-remote"])
+    kept, stats = classify_and_filter([job], max_age_days=21)
+    assert len(kept) == 1
+    assert stats["dropped_intern"] == 0

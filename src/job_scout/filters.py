@@ -6,9 +6,20 @@ from typing import List, Tuple
 
 from .models import JobPosting
 
-# Hard exclusions in title (seniority / non-engineering)
+# Hard exclusions in title (seniority / internship / non-engineering)
 SENIOR_TITLE_RE = re.compile(
     r"\b(senior|sr\.?|staff|principal|lead|director|vp|vice president|head of|chief|architect|manager|distinguished|fellow|iii|iv|v)\b",
+    re.IGNORECASE,
+)
+
+INTERN_TITLE_RE = re.compile(
+    r"\b("
+    r"intern|interns|internship|internships|"
+    r"working student|werkstudent(?:in)?|"
+    r"praktikum|praktikant(?:in)?|"
+    r"co-op|stajyer|stajyeri|staj|"
+    r"summer analyst|summer associate|student worker|student assistant"
+    r")\b",
     re.IGNORECASE,
 )
 
@@ -187,7 +198,7 @@ TR_TARGET_CITIES_RE = re.compile(
 )
 
 JUNIOR_SIGNAL_RE = re.compile(
-    r"\b(junior|jr\.?|entry[- ]?level|graduate|new grad|intern|internship|associate|early career|0-2|1-2|1-3|stajyer|yeni mezun)\b",
+    r"\b(junior|jr\.?|entry[- ]?level|graduate|new grad|associate|early career|0-2|1-2|1-3|yeni mezun)\b",
     re.IGNORECASE,
 )
 
@@ -224,6 +235,7 @@ def classify_and_filter(
         "total_fetched": len(jobs),
         "dropped_old": 0,
         "dropped_senior": 0,
+        "dropped_intern": 0,
         "dropped_non_tech": 0,
         "dropped_irrelevant_role": 0,
         "dropped_us_only": 0,
@@ -261,9 +273,12 @@ def classify_and_filter(
         else:
             job.freshness_tag = "unknown"
 
-        # 2. Seniority & non-tech hard exclusions
+        # 2. Seniority, intern & non-tech hard exclusions
         if SENIOR_TITLE_RE.search(title_norm):
             stats["dropped_senior"] += 1
+            continue
+        if INTERN_TITLE_RE.search(title_norm):
+            stats["dropped_intern"] += 1
             continue
         if NON_TECH_TITLE_RE.search(title_norm):
             stats["dropped_non_tech"] += 1
