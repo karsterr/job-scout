@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 from pathlib import Path
+
 from dotenv import load_dotenv
 
 
@@ -31,13 +32,14 @@ class Settings:
     digest_to_email: str
 
 
-def load_settings(base_dir: Path | None = None) -> Settings:
+def load_settings(base_dir: Path | None = None, *, create_dirs: bool = True) -> Settings:
     root = (base_dir or Path(__file__).resolve().parents[2]).resolve()
     load_dotenv(root / ".env")
     data_dir = root / "data"
     reports_dir = data_dir / "reports"
-    data_dir.mkdir(parents=True, exist_ok=True)
-    reports_dir.mkdir(parents=True, exist_ok=True)
+    if create_dirs:
+        data_dir.mkdir(parents=True, exist_ok=True)
+        reports_dir.mkdir(parents=True, exist_ok=True)
 
     return Settings(
         base_dir=root,
@@ -54,7 +56,7 @@ def load_settings(base_dir: Path | None = None) -> Settings:
         max_job_age_days=int(os.getenv("MAX_JOB_AGE_DAYS", "21")),
         min_notify_score=int(os.getenv("MIN_NOTIFY_SCORE", "65")),
         min_sheets_score=int(os.getenv("MIN_SHEETS_SCORE", "45")),
-        max_ai_score_per_run=int(os.getenv("MAX_AI_SCORE_PER_RUN", "20")),
+        max_ai_score_per_run=int(os.getenv("MAX_AI_SCORE_PER_RUN", "35")),
         ai_batch_size=int(os.getenv("AI_BATCH_SIZE", "5")),
         smtp_host=os.getenv("SMTP_HOST", "smtp.gmail.com").strip(),
         smtp_port=int(os.getenv("SMTP_PORT", "587")),

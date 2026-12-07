@@ -1,13 +1,12 @@
 from __future__ import annotations
 
 import csv
-import json
 import logging
 import smtplib
 from datetime import datetime
 from email.message import EmailMessage
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import httpx
@@ -112,10 +111,10 @@ def send_ntfy_summary(
                     sc = score_of(j)
                     ev = eval_map.get(j.job_key)
                     raw_tier = (ev.tier if ev else j.tier) or ""
-                    tier_parts = raw_tier.split()
-                    tier = " ".join(tier_parts[:2]) if tier_parts else "N/A"
+                    tier = " ".join(raw_tier.split()[:2]) or "N/A"
                     lines.append(f"[{sc}] {j.company} - {j.title} ({tier}, {j.freshness_tag})\n{j.url}")
-                    notified_keys.append(j.job_key)
+                if len(top_hits) > 5:
+                    lines.append(f"... +{len(top_hits) - 5} ilan daha (rapor & Google Sheets)")
 
                 title = f"job-scout: {len(top_hits)} yeni yuksek puanli ilan"
                 body = "\n\n".join(lines)
@@ -129,7 +128,11 @@ def send_ntfy_summary(
                         "Click": top_hits[0].url,
                     },
                 )
-                logger.info("ntfy sent (%s): %d top hits", resp.status_code, len(top_hits))
+                if 200 <= resp.status_code < 400:
+                    notified_keys = [j.job_key for j in top_hits]
+                    logger.info("ntfy sent (%s): %d top hits", resp.status_code, len(top_hits))
+                else:
+                    logger.warning("ntfy returned non-2xx status (%s); hits not marked notified", resp.status_code)
             else:
                 title = "job-scout: tarama tamamlandi"
                 body = (

@@ -37,7 +37,7 @@ def main(argv: list[str] | None = None) -> int:
 
     setup_logging(args.verbose)
     logger = logging.getLogger("job_scout")
-    settings = load_settings()
+    settings = load_settings(create_dirs=not args.dry_run)
 
     if args.dry_run:
         raw_jobs = collect_all(settings.companies_path)

@@ -64,6 +64,38 @@
   "feeds": {
     "arbeitnow": true,
     "remotive": true,
-    "remoteok": true
-  }
+    "remoteok": true,
+    "jobicy": true,
+    "himalayas": true
+  },
+  "rss_feeds": [
+    {
+      "name": "WeWorkRemotely Programming",
+      "slug": "wwr-programming",
+      "url": "https://weworkremotely.com/categories/remote-programming-jobs.rss",
+      "region": "global-remote",
+      "default_location": "Worldwide",
+      "is_remote": true,
+      "split_title_company": true,
+      "enabled": true
+    },
+    {
+      "name": "TUBITAK",
+      "slug": "tubitak-rss",
+      "url": "https://www.tubitak.gov.tr/rss.xml",
+      "region": "tr",
+      "default_location": "Turkey",
+      "is_remote": false,
+      "enabled": true
+    },
+    {
+      "name": "Google News TR Kamu Bilisim (opt-in; rate-limited)",
+      "slug": "gnews-tr-kamu-bilisim",
+      "url": "https://news.google.com/rss/search?q=%28%22s%C3%B6zle%C5%9Fmeli+bili%C5%9Fim+personeli%22+OR+%22bili%C5%9Fim+personeli+al%C4%B1m%C4%B1%22+OR+%22bili%C5%9Fim+uzman%C4%B1+al%C4%B1m%C4%B1%22%29&hl=tr&gl=TR&ceid=TR:tr",
+      "region": "tr",
+      "default_location": "Turkey",
+      "is_remote": false,
+      "enabled": false
+    }
+  ]
 }
