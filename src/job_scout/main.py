@@ -25,6 +25,17 @@ def setup_logging(verbose: bool) -> None:
     )
 
 
+def _extract_external_id(job_key: str, source: str, company: str) -> str:
+    """Extract external_id from a stored job_key, preserving composite source keys like rss:<slug>."""
+    expected_prefix = f"{source}:{company.lower().strip()}:"
+    if job_key.startswith(expected_prefix):
+        return job_key[len(expected_prefix) :]
+    source_prefix = f"{source}:"
+    if job_key.startswith(source_prefix):
+        return job_key[len(source_prefix) :].split(":", 1)[-1]
+    return job_key.split(":", 2)[-1]
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="job-scout HITL job discovery pipeline")
     parser.add_argument("--dry-run", action="store_true", help="Do not write DB or send notifications")
@@ -64,7 +75,7 @@ def main(argv: list[str] | None = None) -> int:
             for r in rows:
                 j = JobPosting(
                     source=r["source"],
-                    external_id=r["job_key"].split(":", 2)[-1],
+                    external_id=_extract_external_id(r["job_key"], r["source"], r["company"]),
                     company=r["company"],
                     title=r["title"],
                     location=r["location"],

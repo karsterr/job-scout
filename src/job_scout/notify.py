@@ -16,6 +16,27 @@ from .models import JobEvaluation, JobPosting
 
 logger = logging.getLogger(__name__)
 
+_FORMULA_TRIGGERS = ("=", "+", "-", "@", "\t", "\r")
+
+
+def sanitize_spreadsheet_cell(value: object) -> str:
+    """Neutralize spreadsheet formula injection (CWE-1236) in text cells."""
+    if value is None:
+        return ""
+    text = str(value)
+    if not text:
+        return text
+    stripped = text.lstrip()
+    leading_ws = text[: len(text) - len(stripped)]
+    if (
+        text[0] in _FORMULA_TRIGGERS
+        or (stripped and stripped[0] in _FORMULA_TRIGGERS)
+        or "\t" in leading_ws
+        or "\r" in leading_ws
+    ):
+        return f"'{text}"
+    return text
+
 
 def write_reports(
     jobs: List[JobPosting],
@@ -69,18 +90,20 @@ def write_reports(
                 today,
                 ev.score if ev else j.pre_score,
                 "gemini" if ev else "heuristic",
-                ev.tier if ev else j.tier,
-                j.freshness_tag,
-                ev.visa_or_relocation_signal if ev else ("yes" if j.visa_sponsorship else ""),
-                j.company,
-                j.title,
-                j.location,
-                j.source,
-                j.url,
-                ev.match_reason if ev else "",
-                ev.gap_or_risk if ev else "",
-                ", ".join(ev.highlight_projects) if ev else "",
-                ev.followup_draft if ev else "",
+                sanitize_spreadsheet_cell(ev.tier if ev else j.tier),
+                sanitize_spreadsheet_cell(j.freshness_tag),
+                sanitize_spreadsheet_cell(
+                    ev.visa_or_relocation_signal if ev else ("yes" if j.visa_sponsorship else "")
+                ),
+                sanitize_spreadsheet_cell(j.company),
+                sanitize_spreadsheet_cell(j.title),
+                sanitize_spreadsheet_cell(j.location),
+                sanitize_spreadsheet_cell(j.source),
+                sanitize_spreadsheet_cell(j.url),
+                sanitize_spreadsheet_cell(ev.match_reason if ev else ""),
+                sanitize_spreadsheet_cell(ev.gap_or_risk if ev else ""),
+                sanitize_spreadsheet_cell(", ".join(ev.highlight_projects) if ev else ""),
+                sanitize_spreadsheet_cell(ev.followup_draft if ev else ""),
             ])
 
     return md_path, csv_path
@@ -194,21 +217,23 @@ def push_to_google_sheets(
         rows.append([
             today,
             score,
-            j.company,
-            j.title,
-            j.url,
+            sanitize_spreadsheet_cell(j.company),
+            sanitize_spreadsheet_cell(j.title),
+            sanitize_spreadsheet_cell(j.url),
             "Yeni",
-            tier,
-            j.location or "Remote",
-            j.freshness_tag,
-            ev.visa_or_relocation_signal if ev else ("Evet" if j.visa_sponsorship else ""),
-            ev.match_reason if ev else "",
-            ev.gap_or_risk if ev else "",
-            ", ".join(ev.highlight_projects) if ev else "",
-            ev.followup_draft if ev else "",
-            j.source,
+            sanitize_spreadsheet_cell(tier),
+            sanitize_spreadsheet_cell(j.location or "Remote"),
+            sanitize_spreadsheet_cell(j.freshness_tag),
+            sanitize_spreadsheet_cell(
+                ev.visa_or_relocation_signal if ev else ("Evet" if j.visa_sponsorship else "")
+            ),
+            sanitize_spreadsheet_cell(ev.match_reason if ev else ""),
+            sanitize_spreadsheet_cell(ev.gap_or_risk if ev else ""),
+            sanitize_spreadsheet_cell(", ".join(ev.highlight_projects) if ev else ""),
+            sanitize_spreadsheet_cell(ev.followup_draft if ev else ""),
+            sanitize_spreadsheet_cell(j.source),
             "gemini" if ev else "heuristic",
-            j.job_key,
+            sanitize_spreadsheet_cell(j.job_key),
         ])
 
     if skipped_low:

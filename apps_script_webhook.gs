@@ -1,7 +1,9 @@
 // Google Sheets -> Uzantılar -> Apps Script içine yapıştır (ardından Dağıt -> Dağıtımları Yönet -> Yeni Sürüm)
-// SECRET_TOKEN değerini pi-box ~/.env içindeki SHEETS_WEBHOOK_TOKEN ile aynı tut!
+// SECRET_TOKEN değerini Apps Script Project Settings -> Script Properties -> SECRET_TOKEN olarak
+// veya aşağıdaki SECRET_TOKEN sabitine yaz (pi-box ~/.env içindeki SHEETS_WEBHOOK_TOKEN ile aynı tut!).
 
-const SECRET_TOKEN = "BURAYA_GIZLI_TOKEN_YAZ";
+const PLACEHOLDER_TOKEN = "BURAYA_GIZLI_TOKEN_YAZ";
+const SECRET_TOKEN = "";
 const SHEET_NAME = "Ilanlar";
 const HEADERS = [
   "Tarih", "Puan", "Sirket", "Pozisyon", "Link", "Durum",
@@ -10,10 +12,52 @@ const HEADERS = [
   "Kaynak", "Puan Tipi", "JobKey"
 ];
 
+function getConfiguredToken() {
+  let propToken = "";
+  if (typeof PropertiesService !== "undefined" && PropertiesService.getScriptProperties) {
+    propToken = PropertiesService.getScriptProperties().getProperty("SECRET_TOKEN") || "";
+  }
+  const token = String(propToken || SECRET_TOKEN || "").trim();
+  if (!token || token === PLACEHOLDER_TOKEN) {
+    return "";
+  }
+  return token;
+}
+
+function sanitizeCell(value) {
+  if (typeof value !== "string" || value.length === 0) {
+    return value;
+  }
+  if (/^[=+\-@\t\r]/.test(value) || /^[\s]*[=+\-@\t\r]/.test(value)) {
+    return "'" + value;
+  }
+  return value;
+}
+
+function sanitizeRow(row) {
+  if (!Array.isArray(row)) {
+    return [];
+  }
+  return row.map(sanitizeCell);
+}
+
 function doPost(e) {
   try {
+    // Fail-closed: SECRET_TOKEN boş/tanımsız veya varsayılan placeholder ise tüm istekleri reddet
+    const expectedToken = getConfiguredToken();
+    if (!expectedToken) {
+      return ContentService.createTextOutput(JSON.stringify({ ok: false, error: "webhook_not_configured" }))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
+
+    if (!e || !e.postData || !e.postData.contents) {
+      return ContentService.createTextOutput(JSON.stringify({ ok: false, error: "invalid_request" }))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
+
     const body = JSON.parse(e.postData.contents);
-    if (SECRET_TOKEN && body.token !== SECRET_TOKEN) {
+    const providedToken = typeof body.token === "string" ? body.token : "";
+    if (!providedToken || providedToken !== expectedToken) {
       return ContentService.createTextOutput(JSON.stringify({ ok: false, error: "unauthorized" }))
         .setMimeType(ContentService.MimeType.JSON);
     }
@@ -45,11 +89,12 @@ function doPost(e) {
       });
     }
 
-    const incoming = body.rows || [];
+    const incoming = Array.isArray(body.rows) ? body.rows : [];
     let added = 0;
     let updated = 0;
 
-    for (const row of incoming) {
+    for (const rawRow of incoming) {
+      const row = sanitizeRow(rawRow);
       const key = String(row[16] || "");
       if (key && keyToRow.has(key)) {
         // Yalnızca heuristic -> gemini yükseltmesi veya zorunlu upsert durumunda güncelle; kullanıcının Durum seçimini KORU
@@ -58,7 +103,7 @@ function doPost(e) {
         if (prevType !== "gemini" && newType === "gemini") {
           const rowNum = keyToRow.get(key);
           const merged = row.slice();
-          merged[5] = existingStatus.get(key) || "Yeni";
+          merged[5] = sanitizeCell(existingStatus.get(key) || "Yeni");
           sheet.getRange(rowNum, 1, 1, 17).setValues([merged]);
           existingScoreType.set(key, newType);
           updated++;
