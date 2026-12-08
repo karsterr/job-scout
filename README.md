@@ -2,6 +2,8 @@
 
 Self-hosted, human-in-the-loop (HITL) job discovery and semantic scoring pipeline built for **AI/ML, Software/Python/Backend, Data/Analytics, Cloud/SRE/DevOps, QA Automation, Embedded/RTOS, and IT/Bilişim** roles. Designed to run 24/7 on a hardened **Raspberry Pi 5** under a least-privilege Linux user (`systemd --user` timers, zero `sudo`) without heavy workflow engines or brittle browser scraping.
 
+**Demo Video (1080p60, 1:23):** [Watch technical walkthrough on YouTube](https://youtu.be/M6DZeqNjQFo)
+
 ---
 
 ## Architecture
