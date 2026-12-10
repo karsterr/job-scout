@@ -208,6 +208,14 @@ def test_junior_title_overrides_high_exp_in_description() -> None:
         "Forward Deployed Engineer",
         "Embedded RTOS Engineer",
         "Artificial Intelligence Engineer",
+        "Automotive Software Engineer (QNX)",
+        ".NET Backend Developer",
+        "C++ Robotics Engineer",
+        "Technical Support Engineer",
+        "Security Engineer",
+        "Performance Engineer, Kernel and Memory",
+        "Siber Güvenlik Uzmanı",
+        "Gömülü Sistem Mühendisi",
     ],
 )
 def test_expanded_role_inclusion_titles(title: str) -> None:
@@ -317,4 +325,36 @@ def test_non_intern_similar_words_are_not_false_positives(title: str) -> None:
     job = _job(external_id=title, title=title, location="Remote, EMEA", is_remote=True, tags=["emea-remote"])
     kept, stats = classify_and_filter([job], max_age_days=21)
     assert len(kept) == 1
+
+
+def test_home_based_emea_tr_districts_and_early_career_tracks() -> None:
+    canonical_job = _job(
+        external_id="canonical-1",
+        title="Linux Software Engineer - Ubuntu",
+        location="Home Based - Americas; Home Based - EMEA",
+        is_remote=False,
+        tags=["global-remote"],
+    )
+    tr_district_job = _job(
+        external_id="tr-district-1",
+        title="Yazılım Geliştirici",
+        location="Ataşehir, Türkiye",
+        is_remote=False,
+        tags=["tr"],
+    )
+    tr_trainee_job = _job(
+        external_id="tr-trainee-1",
+        title="Uzman Yardımcısı (Yetiştirilmek Üzere)",
+        location="Teknopark, Ankara",
+        description="Python, Linux, Docker ve SQL ile backend geliştirme.",
+        is_remote=False,
+        tags=["tr"],
+    )
+
+    kept, stats = classify_and_filter([canonical_job, tr_district_job, tr_trainee_job], max_age_days=21)
+    assert len(kept) == 3, f"Expected all 3 kept, stats={stats}"
+    tiers = {j.external_id: j.tier for j in kept}
+    assert tiers["canonical-1"] == "Katman 1 (Global/EU Remote & Visa)"
+    assert tiers["tr-district-1"] == "Katman 3 (TR Ofis/Hibrit)"
+    assert tiers["tr-trainee-1"] == "Katman 3 (TR Ofis/Hibrit)"
     assert stats["dropped_intern"] == 0

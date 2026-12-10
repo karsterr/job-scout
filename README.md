@@ -9,26 +9,26 @@ Self-hosted, human-in-the-loop (HITL) job discovery and semantic scoring pipelin
 ## Architecture
 
 ```text
-Public ATS APIs, JSON Job Boards, RSS Feeds, Jooble API & Gmail Alert IMAP (201 ATS boards + 6 JSON feeds + 7 RSS feeds = 214 active sources + 2 opt-in channels)
+Public ATS APIs, JSON/XML Job Boards, HN Who Is Hiring, RSS Feeds, Jooble API & Gmail Alert IMAP (231 ATS boards + 8 JSON/XML feeds + 7 RSS feeds = 246 active zero-key sources + 2 opt-in channels)
   ├── Concurrent httpx.AsyncClient + asyncio.Semaphore(8)
-  ├── Greenhouse (72) · Lever (11) · Ashby (79) · Workable (1) · SmartRecruiters (17) · Teamtailor (16) · Recruitee (5)
-  ├── Arbeitnow · Remotive · RemoteOK · Jobicy · Himalayas · WorkingNomads
+  ├── Greenhouse (83) · Lever (11) · Ashby (83) · Workable (1) · SmartRecruiters (17) · Teamtailor (16) · Recruitee (5) · Personio (10) · Pinpoint (5)
+  ├── Arbeitnow · Remotive · RemoteOK · Jobicy (4 slices) · Himalayas · WorkingNomads · SwissDevJobs · HN "Who is hiring?" (Algolia)
   ├── Public RSS/Atom feeds (WeWorkRemotely Programming/DevOps/Back-End/Full-Stack, BerlinStartupJobs, Python.org, TÜBİTAK)
   ├── Opt-in Jooble Official REST API (JOOBLE_API_KEY — Turkey & Remote AI/ML/Python/Linux queries)
   └── Opt-in Gmail Job-Alert IMAP Ingestion (read-only EXAMINE — LinkedIn, Kariyer.net, Indeed, Jooble & İŞKUR)
           │
           ▼
   Deterministic Hard Filter (zero LLM cost)
-  ├── Drops stale (>MAX_JOB_AGE_DAYS, default 21d), Senior/Staff/Lead, explicit 5+ yrs reqs, non-tech, US-only
+  ├── Drops stale (>MAX_JOB_AGE_DAYS, default 45d), Senior/Staff/Lead, explicit 5+ yrs reqs, non-tech, US-only
   ├── Preserves company-bio year mentions ("10 years of experience in AI..."), 2-4 yr ranges & EU-relocation companies
-  ├── Avoids US state ISO collisions ("Berlin, DE", "Munich, DE", "Bengaluru, IN")
-  └── Classifies into Tier 1 (Global/EU Remote & Visa/Relocation) / Tier 2 (TR Remote) / Tier 3 (TR Target Cities)
+  ├── Avoids US state ISO collisions ("Berlin, DE", "Munich, DE", "Bengaluru, IN") & recognizes "Home based - EMEA"
+  └── Classifies into Tier 1 (Global/EU Remote & Visa/Relocation) / Tier 2 (TR Remote) / Tier 3 (TR Target Cities & Districts)
           │
           ▼
   SQLite Deduplication (data/job_scout.db; untouched in --dry-run)
           │
           ▼
-  Gemini Batch Semantic Scoring (Structured JSON, default 5 jobs/batch, up to 35/run)
+  Gemini Batch Semantic Scoring (Structured JSON, default 5 jobs/batch, up to 50/run)
   ├── Scores 0–100 against candidate profile (profile.md) via google-genai Interactions API
   ├── Validates returned job_keys against sent batch + bounded exponential backoff on HTTP 429/5xx
   ├── Extracts visa/relocation signal, fit rationale, gap/risk, highlight projects & follow-up draft
@@ -46,17 +46,17 @@ Public ATS APIs, JSON Job Boards, RSS Feeds, Jooble API & Gmail Alert IMAP (201 
 ## Key Engineering Choices
 
 - **Zero Auto-Apply (Human-in-the-Loop):** Automates high-signal discovery and structured triage while keeping every CV adaptation and submission decision human-reviewed.
-- **API, RSS & Email-Alert First over Scraping:** Queries public JSON/RSS ATS boards (Greenhouse, Lever, Ashby, Workable, SmartRecruiters, Teamtailor, Recruitee), remote job APIs, standard RSS/Atom feeds, and optional official REST/IMAP channels concurrently via `httpx.AsyncClient` (`asyncio.Semaphore(8)`)—no headless browsers, no CAPTCHA bypassing, deterministic parsing.
+- **API, RSS & Email-Alert First over Scraping:** Queries public JSON/XML/RSS ATS boards (Greenhouse, Lever, Ashby, Workable, SmartRecruiters, Teamtailor, Recruitee, Personio, Pinpoint), remote/EU job APIs & Hacker News "Who is hiring?" (Algolia), standard RSS/Atom feeds, and optional official REST/IMAP channels concurrently via `httpx.AsyncClient` (`asyncio.Semaphore(8)`)—no headless browsers, no CAPTCHA bypassing, deterministic parsing.
 - **Why LinkedIn, Kariyer.net & Kamu Portals Are Not Scraped Directly:** LinkedIn, Kariyer.net, Indeed, and Turkish public-sector portals (`kamuilan.sbb.gov.tr`, Kariyer Kapısı) enforce authentication or anti-bot/ToS restrictions. Instead of brittle scraping, `job-scout` combines:
-  1. **201 live-verified public ATS boards** (including Turkish tech/fintech/gaming companies and EU-relocation/Turkey subsidiaries via SmartRecruiters `country=tr`, Teamtailor, Recruitee, Lever, Ashby, and Greenhouse),
+  1. **231 live-verified public ATS boards** (including Turkish tech/fintech/gaming/robotics companies and EU-relocation/automotive/embedded/Turkey subsidiaries via SmartRecruiters `country=tr`, Teamtailor, Recruitee, Personio, Pinpoint, Lever, Ashby, and Greenhouse),
   2. **Opt-in Jooble Official REST API** (`JOOBLE_API_KEY`),
   3. **Opt-in Gmail Job-Alert IMAP Ingestion** (`JOB_ALERT_IMAP_ENABLED=true`, read-only `EXAMINE`) to ingest your own native LinkedIn, Kariyer.net, Indeed, Jooble, and İŞKUR alert emails straight into the SQLite dedup → Gemini scorer → Sheets/ntfy pipeline, and
   4. Verified public RSS feeds (`tubitak.gov.tr/rss.xml`) plus clean manual bookmarks:
   - [Kariyer Kapısı (CBİKO)](https://isealimkariyerkapisi.cbiko.gov.tr/) — official Turkish public-sector / KPSS & sözleşmeli bilişim postings
   - [Kamu İlan (SBB)](https://kamuilan.sbb.gov.tr/) — public-sector recruitment announcements
   - [LinkedIn Jobs — Turkey Junior Software / AI / IT (Past 24h)](https://www.linkedin.com/jobs/search/?keywords=junior%20OR%20%22new%20grad%22%20%28python%20OR%20AI%20OR%20ML%20OR%20software%20OR%20bili%C5%9Fim%29&location=Turkey&f_TPR=r86400)
-- **Cost & Noise Control:** Deterministic rule filters prune raw listings down to fresh, role-relevant candidates before calling Gemini in batches (`AI_BATCH_SIZE=5`, `MAX_AI_SCORE_PER_RUN=35`).
-- **Least-Privilege Deployment:** Runs as a dedicated non-`sudo`, non-`docker` Linux user on Raspberry Pi 5 (`systemd --user` timer 5x daily at **08:00, 12:00, 15:00, 18:00, and 22:00** with `RandomizedDelaySec=180`, `MemoryMax=300M`, and `Persistent=true` for catch-up after downtime).
+- **Cost & Noise Control:** Deterministic rule filters prune raw listings down to fresh, role-relevant candidates before calling Gemini in batches (`AI_BATCH_SIZE=5`, `MAX_AI_SCORE_PER_RUN=50`).
+- **Least-Privilege Deployment:** Runs as a dedicated non-`sudo`, non-`docker` Linux user on Raspberry Pi 5 (`systemd --user` timer 5x daily at **08:00, 12:00, 15:00, 18:00, and 22:00** with `RandomizedDelaySec=180`, `MemoryMax=512M`, and `Persistent=true` for catch-up after downtime).
 - **Status-Preserving Sync:** The included Google Apps Script webhook (`apps_script_webhook.gs`) performs idempotent `JobKey` upserts and preserves user-edited application statuses (`Durum` column) when upgrading a heuristic row to a Gemini-scored row.
 
 ## Quick Start
@@ -151,13 +151,13 @@ job-scout/
 ├── pyproject.toml                 # Packaging, `job-scout` CLI entrypoint, ruff & pytest config
 ├── LICENSE                        # MIT License
 ├── .github/workflows/ci.yml       # GitHub Actions CI (ruff + pytest)
-├── companies.json                 # Target ATS boards (201), JSON feeds (6) & public RSS feeds (7 active)
+├── companies.json                 # Target ATS boards (231 across 9 ATS), JSON/XML feeds (8) & public RSS feeds (7 active)
 ├── apps_script_webhook.gs         # Google Sheets idempotent upsert webhook (Apps Script)
 ├── profile.example.md             # Candidate profile template (copy to gitignored profile.md)
 ├── .env.example                   # Environment, Jooble API, Gmail IMAP & threshold configuration
 ├── requirements.txt               # Core dependencies (httpx, pydantic, google-genai, python-dotenv)
 ├── systemd/
-│   ├── job-scout.service          # Oneshot user service (Nice=10, MemoryMax=300M)
+│   ├── job-scout.service          # Oneshot user service (Nice=10, MemoryMax=512M)
 │   └── job-scout.timer            # 5x daily schedule (08:00, 12:00, 15:00, 18:00, 22:00)
 ├── tests/                         # Pytest unit test suite (filters, db, notify, scorer, sources, email_alerts, cli)
 └── src/job_scout/
@@ -165,7 +165,7 @@ job-scout/
     ├── main.py                    # CLI orchestration & flags (`job-scout`)
     ├── config.py                  # Settings dataclass & .env loader
     ├── models.py                  # JobPosting dataclass & Pydantic evaluation schemas
-    ├── sources.py                 # Concurrent async httpx collectors (7 ATS + 6 JSON + RSS + Jooble API)
+    ├── sources.py                 # Concurrent async httpx collectors (9 ATS + 8 JSON/XML/HN + RSS + Jooble API)
     ├── email_alerts.py            # Opt-in read-only Gmail IMAP job-alert ingestion (LinkedIn/Kariyer/Indeed/Jooble/İŞKUR)
     ├── filters.py                 # Freshness, seniority, role, experience, geo filters & pre-scoring
     ├── db.py                      # SQLite schema, deduplication & query helpers

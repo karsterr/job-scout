@@ -14,11 +14,15 @@ from job_scout.sources import (
     fetch_jooble,
     fetch_smartrecruiters,
     parse_dt,
+    parse_hn_hiring_items,
     parse_jooble_queries,
     parse_jooble_response,
+    parse_personio_xml,
+    parse_pinpoint_postings,
     parse_recruitee_offers,
     parse_rss_xml,
     parse_smartrecruiters_postings,
+    parse_swissdevjobs_xml,
     parse_teamtailor_rss,
     strip_html,
 )
@@ -49,6 +53,9 @@ def test_parse_dt_formats() -> None:
 
     rfc2822 = parse_dt("Wed, 18 Nov 2026 00:12:31 +0000")
     assert rfc2822 is not None and rfc2822.year == 2026 and rfc2822.month == 11
+
+    dot_date = parse_dt("27.11.2026")
+    assert dot_date is not None and dot_date.year == 2026 and dot_date.month == 11 and dot_date.day == 27
 
     assert parse_dt("") is None
     assert parse_dt(None) is None
@@ -384,11 +391,124 @@ def test_collect_all_async_isolates_failing_source(tmp_path: Path) -> None:
     assert result[0].company == "GoodCo"
 
 
+def test_parse_personio_xml() -> None:
+    xml_text = """<?xml version="1.0" encoding="UTF-8"?>
+    <workzag-jobs>
+      <position>
+        <id>2628992</id>
+        <office>Berlin</office>
+        <additionalOffices><office>Munich</office></additionalOffices>
+        <department>Automotive Linux</department>
+        <name>Junior Embedded Linux Engineer (QNX/C++)</name>
+        <employmentType>permanent</employmentType>
+        <seniority>entry-level</seniority>
+        <createdAt>2026-12-08T10:00:00+00:00</createdAt>
+        <applyUrl>https://mbition.jobs.personio.de/job/2628992</applyUrl>
+        <jobDescriptions>
+          <jobDescription>
+            <name>Your Role</name>
+            <value>&lt;p&gt;Build QNX and Linux kernel services in C++ and Python.&lt;/p&gt;</value>
+          </jobDescription>
+        </jobDescriptions>
+      </position>
+    </workzag-jobs>
+    """
+    jobs = parse_personio_xml(xml_text, {"name": "MBition", "slug": "mbition", "tld": "de", "region": "eu-relocation"})
+    assert len(jobs) == 1
+    assert jobs[0].source == "personio"
+    assert jobs[0].external_id == "2628992"
+    assert jobs[0].location == "Berlin / Munich"
+    assert "QNX and Linux kernel" in jobs[0].description
+    assert jobs[0].url == "https://mbition.jobs.personio.de/job/2628992"
+    assert parse_personio_xml("<broken", {"name": "Bad", "slug": "bad"}) == []
+
+
+def test_parse_pinpoint_postings() -> None:
+    payload = {
+        "data": [
+            {
+                "id": 147519,
+                "title": "Junior Python Backend Engineer",
+                "url": "https://seon.pinpointhq.com/en/postings/abc-123",
+                "workplace_type": "remote",
+                "employment_type_text": "Full Time",
+                "location": {"city": "Budapest", "country": "Hungary", "name": "Budapest"},
+                "job": {"department": {"name": "Engineering"}},
+                "description": "<p>Build fraud detection APIs in Python.</p>",
+                "skills_knowledge_expertise": "<p>FastAPI, Docker, Linux</p>",
+            }
+        ]
+    }
+    jobs = parse_pinpoint_postings(payload, {"name": "SEON", "slug": "seon", "region": "eu-remote"})
+    assert len(jobs) == 1
+    assert jobs[0].source == "pinpoint"
+    assert jobs[0].external_id == "147519"
+    assert jobs[0].is_remote is True
+    assert "Budapest, Hungary" in jobs[0].location
+    assert "FastAPI, Docker, Linux" in jobs[0].description
+
+
+def test_parse_swissdevjobs_xml_and_hn_whoishiring() -> None:
+    sdj_xml = """<?xml version="1.0" encoding="UTF-8"?>
+    <jobs>
+      <job id="ch-101">
+        <title>Junior Python &amp; ML Engineer</title>
+        <company>Alpine AI AG</company>
+        <city>Zurich</city>
+        <country>Switzerland</country>
+        <url>https://swissdevjobs.ch/jobs/alpine-ai-junior-ml</url>
+        <pubdate>05.12.2026</pubdate>
+        <salary>CHF 95'000 - 110'000</salary>
+        <description>&lt;p&gt;We offer visa sponsorship and relocation support.&lt;/p&gt;</description>
+      </job>
+    </jobs>
+    """
+    sdj_jobs = parse_swissdevjobs_xml(sdj_xml)
+    assert len(sdj_jobs) == 1
+    assert sdj_jobs[0].source == "swissdevjobs"
+    assert sdj_jobs[0].visa_sponsorship is True
+    assert sdj_jobs[0].published_at is not None and sdj_jobs[0].published_at.day == 5
+
+    hn_payload = {
+        "id": 50716606,
+        "children": [
+            {
+                "id": 50716636,
+                "created_at": "2026-12-01T16:02:53.000Z",
+                "text": "Acme AI | Junior Python &amp; Linux Engineer | REMOTE (Worldwide / EMEA) | Full-time<p>Build open-source ML tooling with PyTorch and Docker. Visa sponsorship available.</p>",
+            },
+            {
+                "id": 50716699,
+                "created_at": "2026-12-01T16:05:00.000Z",
+                "text": "Just a general discussion comment with no pipe header.",
+            },
+        ],
+    }
+    hn_jobs = parse_hn_hiring_items(hn_payload)
+    assert len(hn_jobs) == 1
+    assert hn_jobs[0].source == "hn:whoishiring"
+    assert hn_jobs[0].company == "Acme AI"
+    assert "Junior Python & Linux Engineer" in hn_jobs[0].title
+    assert hn_jobs[0].is_remote is True
+    assert hn_jobs[0].visa_sponsorship is True
+    assert hn_jobs[0].url == "https://news.ycombinator.com/item?id=50716636"
+
+
 def test_companies_json_integrity() -> None:
     cfg_path = Path(__file__).resolve().parents[1] / "companies.json"
     cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
 
-    providers = ("greenhouse", "lever", "ashby", "workable", "smartrecruiters", "teamtailor", "recruitee")
+    providers = (
+        "greenhouse",
+        "lever",
+        "ashby",
+        "workable",
+        "smartrecruiters",
+        "teamtailor",
+        "recruitee",
+        "personio",
+        "pinpoint",
+    )
     total_ats = 0
     for prov in providers:
         entries = cfg.get(prov, [])
@@ -406,7 +526,7 @@ def test_companies_json_integrity() -> None:
             seen_slugs.add(slug.lower())
         total_ats += len(entries)
 
-    assert total_ats >= 100
+    assert total_ats >= 200
     assert isinstance(cfg.get("feeds"), dict)
 
     seen_rss: set[str] = set()

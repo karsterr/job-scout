@@ -18,10 +18,18 @@ from .config import DEFAULT_JOOBLE_QUERIES
 from .models import JobPosting
 
 logger = logging.getLogger(__name__)
-USER_AGENT = "job-scout/0.3 (+https://github.com/karsterr)"
+USER_AGENT = "job-scout/0.4 (+https://github.com/karsterr)"
 TAG_RE = re.compile(r"<[^>]+>")
 DEFAULT_MAX_CONCURRENCY = 8
 TEAMTAILOR_LOC_NS = "{https://teamtailor.com/locations}"
+DOT_DATE_RE = re.compile(r"^(\d{1,2})\.(\d{1,2})\.(\d{4})$")
+HN_LOC_HINT_RE = re.compile(
+    r"\b(remote|onsite|on-site|hybrid|worldwide|anywhere|emea|europe|eu|turkey|türkiye|turkiye|"
+    r"berlin|munich|london|amsterdam|paris|dublin|zurich|stockholm|warsaw|prague|vienna|madrid|barcelona|"
+    r"germany|uk|united kingdom|netherlands|switzerland|france|spain|poland|ireland|sweden|norway|finland|"
+    r"san francisco|sf|nyc|new york|seattle|austin|boston|usa|us|canada)\b",
+    re.IGNORECASE,
+)
 
 
 def strip_html(raw: str | None, max_len: int = 3500) -> str:
@@ -49,6 +57,13 @@ def parse_dt(value: Any) -> Optional[datetime]:
             return None
         if s.isdigit():
             return parse_dt(int(s))
+        m_dot = DOT_DATE_RE.match(s)
+        if m_dot:
+            try:
+                day, month, year = int(m_dot.group(1)), int(m_dot.group(2)), int(m_dot.group(3))
+                return datetime(year, month, day, tzinfo=timezone.utc)
+            except ValueError:
+                return None
         iso_candidate = s
         if iso_candidate.upper().endswith(" UTC"):
             iso_candidate = iso_candidate[:-4].strip() + "+00:00"
@@ -583,6 +598,163 @@ async def fetch_recruitee(client: httpx.AsyncClient, company: Dict[str, Any]) ->
     return parse_recruitee_offers(resp.json(), company)
 
 
+def parse_personio_xml(xml_text: str, company: Dict[str, Any]) -> List[JobPosting]:
+    """Parse Personio public XML career feed into JobPosting objects."""
+    if not xml_text or not xml_text.strip():
+        return []
+    try:
+        root = ET.fromstring(xml_text)
+    except ET.ParseError as exc:
+        logger.warning("Personio XML parse failed for %s: %s", company.get("slug", "personio"), exc)
+        return []
+
+    slug = str(company["slug"])
+    tld = str(company.get("tld") or "de").strip().lstrip(".")
+    company_name = str(company["name"])
+    region = str(company.get("region") or "").strip()
+    jobs: List[JobPosting] = []
+
+    for pos in root.findall(".//position"):
+        title = (pos.findtext("name") or "").strip()
+        if not title:
+            continue
+        ext_id = (pos.findtext("id") or "").strip()
+        if not ext_id:
+            continue
+
+        offices: List[str] = []
+        primary_office = (pos.findtext("office") or "").strip()
+        if primary_office:
+            offices.append(primary_office)
+        add_offices = pos.find("additionalOffices")
+        if add_offices is not None:
+            for off_el in add_offices.findall("office"):
+                txt = (off_el.text or "").strip()
+                if txt and txt not in offices:
+                    offices.append(txt)
+        location = " / ".join(offices[:3])
+
+        desc_parts: List[str] = []
+        jds = pos.find("jobDescriptions")
+        if jds is not None:
+            for jd in jds.findall("jobDescription"):
+                heading = (jd.findtext("name") or "").strip()
+                val = strip_html(jd.findtext("value") or "", 1400)
+                if heading and val:
+                    desc_parts.append(f"{heading}: {val}")
+                elif val:
+                    desc_parts.append(val)
+        desc = " ".join(desc_parts)[:3500]
+
+        emp_type = (pos.findtext("employmentType") or "").strip()
+        seniority = (pos.findtext("seniority") or "").strip()
+        dept = (pos.findtext("department") or "").strip()
+        rec_cat = (pos.findtext("recruitingCategory") or "").strip()
+        apply_url = (pos.findtext("applyUrl") or "").strip() or f"https://{slug}.jobs.personio.{tld}/job/{ext_id}"
+        is_remote = "remote" in f"{title} {location}".lower()
+        tags = [t for t in (region, dept, seniority, emp_type, rec_cat) if t]
+
+        jobs.append(
+            JobPosting(
+                source="personio",
+                external_id=ext_id,
+                company=company_name,
+                title=title,
+                location=location,
+                url=apply_url,
+                description=desc,
+                published_at=parse_dt(pos.findtext("createdAt")),
+                is_remote=is_remote,
+                tags=tags,
+            )
+        )
+    return jobs
+
+
+async def fetch_personio(client: httpx.AsyncClient, company: Dict[str, Any]) -> List[JobPosting]:
+    slug = str(company["slug"])
+    tld = str(company.get("tld") or "de").strip().lstrip(".")
+    url = f"https://{slug}.jobs.personio.{tld}/xml"
+    resp = await client.get(url)
+    if resp.status_code != 200:
+        logger.warning("Personio %s (.%s) returned %s", slug, tld, resp.status_code)
+        return []
+    return parse_personio_xml(resp.text, company)
+
+
+def parse_pinpoint_postings(data: Dict[str, Any], company: Dict[str, Any]) -> List[JobPosting]:
+    """Parse Pinpoint public /postings.json payload into JobPosting objects."""
+    slug = str(company["slug"])
+    company_name = str(company["name"])
+    region = str(company.get("region") or "").strip()
+    jobs: List[JobPosting] = []
+
+    for item in data.get("data", []) or []:
+        if not isinstance(item, dict):
+            continue
+        title = (item.get("title") or "").strip()
+        if not title:
+            continue
+        ext_id = str(item.get("id") or "")
+        if not ext_id:
+            continue
+
+        loc_obj = item.get("location") or {}
+        loc_parts = [
+            str(loc_obj.get("city") or "").strip(),
+            str(loc_obj.get("province") or "").strip(),
+            str(loc_obj.get("country") or "").strip(),
+        ]
+        location = ", ".join(p for p in loc_parts if p) or str(loc_obj.get("name") or "").strip()
+        workplace = str(item.get("workplace_type") or "").strip().lower()
+        is_remote = workplace == "remote" or ("remote" in f"{title} {location}".lower())
+        if is_remote and location and "remote" not in location.lower():
+            location = f"Remote ({location})"
+        elif is_remote and not location:
+            location = "Remote"
+
+        posting_url = str(item.get("url") or "").strip()
+        if not posting_url:
+            path = str(item.get("path") or "").strip()
+            posting_url = f"https://{slug}.pinpointhq.com{path}" if path else f"https://{slug}.pinpointhq.com/"
+
+        desc_parts = [
+            strip_html(item.get("description") or "", 1500),
+            strip_html(item.get("key_responsibilities") or "", 1000),
+            strip_html(item.get("skills_knowledge_expertise") or "", 1000),
+        ]
+        desc = " ".join(p for p in desc_parts if p)[:3500]
+        dept = str(((item.get("job") or {}).get("department") or {}).get("name") or "").strip()
+        emp = str(item.get("employment_type_text") or item.get("employment_type") or "").strip()
+        tags = [t for t in (region, dept, workplace, emp) if t]
+
+        jobs.append(
+            JobPosting(
+                source="pinpoint",
+                external_id=ext_id,
+                company=company_name,
+                title=title,
+                location=location,
+                url=posting_url,
+                description=desc,
+                published_at=parse_dt(item.get("published_at") or item.get("created_at")),
+                is_remote=is_remote,
+                tags=tags,
+            )
+        )
+    return jobs
+
+
+async def fetch_pinpoint(client: httpx.AsyncClient, company: Dict[str, Any]) -> List[JobPosting]:
+    slug = str(company["slug"])
+    url = f"https://{slug}.pinpointhq.com/postings.json"
+    resp = await client.get(url)
+    if resp.status_code != 200:
+        logger.warning("Pinpoint %s returned %s", slug, resp.status_code)
+        return []
+    return parse_pinpoint_postings(resp.json(), company)
+
+
 async def fetch_arbeitnow(client: httpx.AsyncClient) -> List[JobPosting]:
     """Europe/Germany focused free JSON API with explicit remote & visa tags."""
     url = "https://www.arbeitnow.com/api/job-board-api"
@@ -668,32 +840,43 @@ async def fetch_remoteok(client: httpx.AsyncClient) -> List[JobPosting]:
 
 
 async def fetch_jobicy(client: httpx.AsyncClient) -> List[JobPosting]:
-    """Public remote jobs JSON API."""
-    url = "https://jobicy.com/api/v2/remote-jobs?count=50"
-    resp = await client.get(url)
-    if resp.status_code != 200:
-        logger.warning("Jobicy returned %s", resp.status_code)
-        return []
-    jobs = []
-    for item in resp.json().get("jobs", []):
-        geo = (item.get("jobGeo") or "Worldwide").strip()
-        industries = [str(x) for x in (item.get("jobIndustry") or [])[:3]]
-        level = str(item.get("jobLevel") or "").strip()
-        tags = [t for t in (["global-remote", level] + industries) if t]
-        jobs.append(
-            JobPosting(
-                source="jobicy",
-                external_id=str(item.get("id") or item.get("jobSlug") or ""),
-                company=(item.get("companyName") or "").strip(),
-                title=(item.get("jobTitle") or "").strip(),
-                location=geo,
-                url=item.get("url") or "",
-                description=strip_html(item.get("jobDescription") or item.get("jobExcerpt") or ""),
-                published_at=parse_dt(item.get("pubDate")),
-                is_remote=True,
-                tags=tags,
+    """Public remote jobs JSON API across general + tech industry slices."""
+    urls = (
+        "https://jobicy.com/api/v2/remote-jobs?count=50",
+        "https://jobicy.com/api/v2/remote-jobs?count=50&industry=engineering",
+        "https://jobicy.com/api/v2/remote-jobs?count=50&industry=data-science",
+        "https://jobicy.com/api/v2/remote-jobs?count=50&industry=devops-sysadmin",
+    )
+    jobs: List[JobPosting] = []
+    seen_ids: set[str] = set()
+    for url in urls:
+        resp = await client.get(url)
+        if resp.status_code != 200:
+            logger.warning("Jobicy %s returned %s", url, resp.status_code)
+            continue
+        for item in resp.json().get("jobs", []):
+            ext_id = str(item.get("id") or item.get("jobSlug") or "")
+            if not ext_id or ext_id in seen_ids:
+                continue
+            seen_ids.add(ext_id)
+            geo = (item.get("jobGeo") or "Worldwide").strip()
+            industries = [str(x) for x in (item.get("jobIndustry") or [])[:3]]
+            level = str(item.get("jobLevel") or "").strip()
+            tags = [t for t in (["global-remote", level] + industries) if t]
+            jobs.append(
+                JobPosting(
+                    source="jobicy",
+                    external_id=ext_id,
+                    company=(item.get("companyName") or "").strip(),
+                    title=(item.get("jobTitle") or "").strip(),
+                    location=geo,
+                    url=item.get("url") or "",
+                    description=strip_html(item.get("jobDescription") or item.get("jobExcerpt") or ""),
+                    published_at=parse_dt(item.get("pubDate")),
+                    is_remote=True,
+                    tags=tags,
+                )
             )
-        )
     return jobs
 
 
@@ -762,6 +945,150 @@ async def fetch_workingnomads(client: httpx.AsyncClient) -> List[JobPosting]:
             )
         )
     return jobs
+
+
+def parse_swissdevjobs_xml(xml_text: str) -> List[JobPosting]:
+    """Parse SwissDevJobs public XML job feed into JobPosting objects."""
+    if not xml_text or not xml_text.strip():
+        return []
+    try:
+        root = ET.fromstring(xml_text)
+    except ET.ParseError as exc:
+        logger.warning("SwissDevJobs XML parse failed: %s", exc)
+        return []
+
+    jobs: List[JobPosting] = []
+    for item in root.findall(".//job"):
+        title = (item.findtext("title") or item.findtext("name") or "").strip()
+        if not title:
+            continue
+        link = (item.findtext("url") or item.findtext("link") or item.findtext("apply_url") or "").strip()
+        ext_id = str(item.attrib.get("id") or item.findtext("id") or _short_id(link or title))
+        company = (item.findtext("company") or item.findtext("company-name") or "Unknown").strip()
+        city = (item.findtext("city") or "").strip()
+        country = (item.findtext("country") or "Switzerland").strip()
+        location = ", ".join(p for p in (city, country) if p) or (item.findtext("location") or "Switzerland").strip()
+        desc = strip_html(item.findtext("description") or "")
+        salary = (item.findtext("salary") or "").strip()
+        if salary and salary not in desc:
+            desc = f"{salary} | {desc}"[:3500]
+        is_remote = "remote" in f"{title} {location}".lower()
+        visa = "visa" in desc.lower() or "relocation" in desc.lower() or "permit" in desc.lower()
+        tags = ["eu-relocation" if visa else "eu-ch", (item.findtext("jobtype") or "").strip()]
+        jobs.append(
+            JobPosting(
+                source="swissdevjobs",
+                external_id=_short_id(ext_id),
+                company=company,
+                title=title,
+                location=location,
+                url=link,
+                description=desc,
+                published_at=parse_dt(item.findtext("pubdate")),
+                is_remote=is_remote,
+                visa_sponsorship=visa,
+                tags=[t for t in tags if t],
+            )
+        )
+    return jobs
+
+
+async def fetch_swissdevjobs(client: httpx.AsyncClient) -> List[JobPosting]:
+    """Public European/Swiss engineering XML job feed (~950 KB)."""
+    url = "https://swissdevjobs.ch/job_feed.xml"
+    resp = await client.get(url)
+    if resp.status_code != 200:
+        logger.warning("SwissDevJobs returned %s", resp.status_code)
+        return []
+    return parse_swissdevjobs_xml(resp.text)
+
+
+def parse_hn_hiring_items(story_data: Dict[str, Any]) -> List[JobPosting]:
+    """Parse top-level comments from a monthly 'Ask HN: Who is hiring?' Algolia item payload."""
+    jobs: List[JobPosting] = []
+    for child in story_data.get("children", []) or []:
+        if not isinstance(child, dict):
+            continue
+        raw_html = child.get("text") or ""
+        if not raw_html or "|" not in raw_html[:300]:
+            continue
+        child_id = str(child.get("id") or "")
+        if not child_id:
+            continue
+
+        # Extract the first paragraph / header line before the first <p> or newline
+        first_chunk = re.split(r"<p\b|<br\s*/?>|\n", raw_html, maxsplit=1, flags=re.IGNORECASE)[0]
+        header = strip_html(first_chunk, max_len=300)
+        parts = [p.strip() for p in header.split("|") if p.strip()]
+        if len(parts) < 2:
+            continue
+
+        company = parts[0][:80]
+        if not company or company.lower().startswith(("http://", "https://")):
+            continue
+
+        loc_parts: List[str] = []
+        role_parts: List[str] = []
+        for seg in parts[1:]:
+            if seg.lower().startswith(("http://", "https://")):
+                continue
+            if HN_LOC_HINT_RE.search(seg):
+                loc_parts.append(seg)
+            else:
+                role_parts.append(seg)
+
+        location = ", ".join(loc_parts[:2])[:140]
+        title = " | ".join(role_parts[:2])[:140] if role_parts else parts[1][:140]
+        if not title:
+            continue
+
+        full_text = strip_html(raw_html, max_len=3500)
+        is_remote = "remote" in f"{header} {location}".lower()
+        visa = "visa" in full_text.lower() or "relocation" in full_text.lower()
+        tags = ["hn-whoishiring"]
+        if is_remote:
+            tags.append("global-remote")
+
+        jobs.append(
+            JobPosting(
+                source="hn:whoishiring",
+                external_id=child_id,
+                company=company,
+                title=title,
+                location=location or ("Remote" if is_remote else ""),
+                url=f"https://news.ycombinator.com/item?id={child_id}",
+                description=full_text,
+                published_at=parse_dt(child.get("created_at")),
+                is_remote=is_remote,
+                visa_sponsorship=visa,
+                tags=tags,
+            )
+        )
+    return jobs
+
+
+async def fetch_hn_whoishiring(client: httpx.AsyncClient) -> List[JobPosting]:
+    """Fetch the latest monthly 'Ask HN: Who is hiring?' thread via Algolia free JSON API."""
+    search_url = "https://hn.algolia.com/api/v1/search_by_date?tags=story,author_whoishiring&hitsPerPage=6"
+    resp = await client.get(search_url)
+    if resp.status_code != 200:
+        logger.warning("HN Algolia search returned %s", resp.status_code)
+        return []
+    story_id = ""
+    for hit in resp.json().get("hits", []) or []:
+        title = str(hit.get("title") or "")
+        if "who is hiring?" in title.lower():
+            story_id = str(hit.get("objectID") or "")
+            break
+    if not story_id:
+        logger.warning("No 'Ask HN: Who is hiring?' story found via Algolia")
+        return []
+
+    item_resp = await client.get(f"https://hn.algolia.com/api/v1/items/{story_id}")
+    if item_resp.status_code != 200:
+        logger.warning("HN Algolia item %s returned %s", story_id, item_resp.status_code)
+        return []
+    return parse_hn_hiring_items(item_resp.json())
 
 
 def parse_jooble_queries(raw_queries: Sequence[str] | None) -> List[Tuple[str, str]]:
@@ -910,6 +1237,8 @@ async def collect_all_async(
             ("smartrecruiters", fetch_smartrecruiters),
             ("teamtailor", fetch_teamtailor),
             ("recruitee", fetch_recruitee),
+            ("personio", fetch_personio),
+            ("pinpoint", fetch_pinpoint),
         ):
             for company in cfg.get(provider, []):
                 label = f"{provider}/{company['slug']}"
@@ -923,6 +1252,8 @@ async def collect_all_async(
             ("jobicy", fetch_jobicy),
             ("himalayas", fetch_himalayas),
             ("workingnomads", fetch_workingnomads),
+            ("swissdevjobs", fetch_swissdevjobs),
+            ("hn_whoishiring", fetch_hn_whoishiring),
         ):
             if feeds.get(name):
                 tasks.append(_bounded(f"feed/{name}", lambda f=fn: f(client)))

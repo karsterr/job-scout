@@ -28,28 +28,37 @@ NON_TECH_TITLE_RE = re.compile(
     re.IGNORECASE,
 )
 
-# Role inclusion keywords (AI/ML, Software, Backend, Data, Cloud/SRE, QA, Embedded, IT/Bilişim)
+# Role inclusion keywords (AI/ML, Software, Backend, Data, Cloud/SRE, QA, Embedded, Security, IT/Bilişim)
 ROLE_INCLUDE_RE = re.compile(
+    r"(?:"
     r"\b("
-    r"ai|ml|artificial intelligence|machine learning|deep learning|computer vision|nlp|llm|mlops|"
-    r"data scientist|data engineer|data analyst|analytics engineer|bi engineer|bi developer|"
-    r"python|backend|back-end|frontend|front-end|full[- ]?stack|"
-    r"software engineer|software developer|software programmer|software specialist|"
-    r"programmer|programming|web developer|mobile developer|"
-    r"applied scientist|research engineer|ai engineer|graduate engineer|new grad|"
-    r"devops|platform engineer|systems engineer|system administrator|sysadmin|linux|"
-    r"sre|site reliability|cloud engineer|cloud developer|cloud infrastructure|cloudops|"
+    r"ai|ml|ai/ml|genai|gen[- ]?ai|generative ai|artificial intelligence|machine learning|deep learning|computer vision|nlp|llm|mlops|"
+    r"data scientist|data science|data engineer|data analyst|data analytics|analytics engineer|bi engineer|bi developer|business intelligence|"
+    r"python|backend|back-end|backendengineer|frontend|front-end|full[- ]?stack|fullstack|"
+    r"software engineer|software engineering|software developer|software development|software programmer|software specialist|sde|"
+    r"programmer|programming|web developer|mobile developer|application developer|systems developer|game developer|"
+    r"golang|rust|c\+\+|c#|dotnet|\.net|java developer|typescript|node\.?js|kubernetes|"
+    r"applied scientist|research scientist|research engineer|ai engineer|ml engineer|graduate engineer|new grad|"
+    r"devops|devsecops|platform engineer|infrastructure engineer|systems engineer|system engineer|system administrator|sysadmin|linux|kernel|"
+    r"sre|site reliability|reliability engineer|performance engineer|cloud engineer|cloud developer|cloud infrastructure|cloudops|"
+    r"security engineer|cybersecurity|cyber security|infosec|appsec|"
     r"qa automation|qa engineer|sdet|quality assurance engineer|test engineer|test automation|"
     r"automation engineer|workflow automation|rpa developer|rpa engineer|automation|"
-    r"forward deployed|solutions engineer|solution engineer|"
-    r"embedded|rtos|firmware|gömülü|gomulu|"
-    r"it specialist|it support|it engineer|it technician|it administrator|helpdesk|help desk|desktop support|network engineer|"
-    r"bt destek|bt uzman[ıi]|sistem yöneticisi|sistem yoneticisi|sistem mühendisi|sistem muhendisi|sistem uzman[ıi]|sistem destek|"
-    r"ağ mühendisi|ag muhendisi|ağ uzman[ıi]|ag uzman[ıi]|"
+    r"forward deployed|solutions engineer|solution engineer|technical support engineer|support engineer|customer reliability engineer|"
+    r"embedded|rtos|firmware|qnx|autosar|automotive software|robotics engineer|gömülü|gomulu|"
+    r"it specialist|it support|it engineer|it technician|it administrator|helpdesk|help desk|desktop support|"
+    r"network engineer|network operations|network deployment|network security|data center|datacenter|"
+    r"bt destek|bt uzman[ıi]|teknik destek|uygulama destek|veritaban[ıi]|veri taban[ıi]|"
+    r"sistem yöneticisi|sistem yoneticisi|sistem mühendisi|sistem muhendisi|sistem uzman[ıi]|sistem destek|"
+    r"bulut|siber güvenlik|siber guvenlik|bilgi güvenliği|bilgi guvenligi|"
+    r"ağ mühendisi|ag muhendisi|ağ uzman[ıi]|ag uzman[ıi]|ağ ve sistem|ag ve sistem|"
     r"bilişim personeli|bilisim personeli|bilişim uzmanı|bilisim uzmani|bilişim|bilisim|bilgi teknolojileri|bilgi işlem|bilgi islem|"
-    r"yapay zeka|yazılım geliştirici|yazilim gelistirici|yazılım mühendisi|yazilim muhendisi|yazılım uzmanı|yazilim uzmani|yazilim|yazılım|"
-    r"programcı|programci|veri bilimi|veri mühendisi|veri muhendisi|veri analisti|geliştirici|gelistirici|otomasyon"
-    r")\b",
+    r"yapay zeka|makine öğrenmesi|makine ogrenmesi|derin öğrenme|derin ogrenme|"
+    r"yazılım geliştirici|yazilim gelistirici|yazılım mühendisi|yazilim muhendisi|yazılım uzmanı|yazilim uzmani|yazilim|yazılım|"
+    r"programcı|programci|veri bilimi|veri bilimci|veri mühendisi|veri muhendisi|veri analisti|geliştirici|gelistirici|otomasyon"
+    r")\b"
+    r"|(?:^|[\s(/,-])(?:\.net|c\+\+|c#)(?=[\s)/,-]|$)"
+    r")",
     re.IGNORECASE,
 )
 
@@ -186,19 +195,30 @@ EMEA_GLOBAL_RE = re.compile(
 )
 
 GENERIC_REMOTE_LOC_RE = re.compile(
-    r"^(remote|fully remote|work from home|wfh|hybrid|anywhere|worldwide|global|emea|europe|eu)$",
+    r"^(remote|fully remote|work from home|wfh|home[- ]?based|distributed|hybrid|anywhere|worldwide|global|emea|europe|eu)$",
+    re.IGNORECASE,
+)
+
+REMOTE_SIGNAL_RE = re.compile(
+    r"\b(remote|worldwide|anywhere|home[- ]?based|work from home|wfh|uzaktan|evden)\b",
     re.IGNORECASE,
 )
 
 TR_COUNTRY_RE = re.compile(r"\b(turkey|türkiye|turkiye)\b", re.IGNORECASE)
 TR_TARGET_CITIES_RE = re.compile(
-    r"\b(izmir|ankara|istanbul|eskisehir|eskişehir|aydin|aydın|mugla|muğla|milas|bodrum|denizli|manisa|antalya|"
-    r"bursa|kocaeli|gebze|konya|kayseri|adana|gaziantep|samsun|sakarya|tekirdağ|tekirdag)\b",
+    r"\b("
+    r"izmir|ankara|istanbul|eskisehir|eskişehir|aydin|aydın|mugla|muğla|milas|bodrum|denizli|manisa|antalya|"
+    r"bursa|kocaeli|gebze|konya|kayseri|adana|gaziantep|samsun|sakarya|tekirdağ|tekirdag|"
+    r"ataşehir|atasehir|levent|maslak|kadıköy|kadikoy|beşiktaş|besiktas|şişli|sisli|ümraniye|umraniye|"
+    r"kağıthane|kagithane|sarıyer|sariyer|maltepe|kartal|pendik|tuzla|beykoz|bakırköy|bakirkoy|"
+    r"çekmeköy|cekmekoy|çayırova|cayirova|çankaya|cankaya|odtü|odtu|itü|itu|teknopark|teknokent"
+    r")\b",
     re.IGNORECASE,
 )
 
 JUNIOR_SIGNAL_RE = re.compile(
-    r"\b(junior|jr\.?|entry[- ]?level|graduate|new grad|associate|early career|0-2|1-2|1-3|yeni mezun)\b",
+    r"\b(junior|jr\.?|entry[- ]?level|graduate|new grad|associate|trainee|early career|0-2|1-2|1-3|"
+    r"yeni mezun|uzman yard[ıi]mc[ıi]s[ıi]|yeti[şs]tirilmek [üu]zere|yetenek program[ıi]|smart start)\b",
     re.IGNORECASE,
 )
 
@@ -206,9 +226,13 @@ STACK_SIGNALS = [
     ("pytorch", 10),
     ("python", 10),
     ("scikit-learn", 6),
+    ("xgboost", 6),
+    ("lightgbm", 6),
+    ("duckdb", 6),
     ("fastapi", 8),
     ("docker", 8),
-    ("linux", 6),
+    ("linux", 8),
+    ("kubernetes", 5),
     ("sql", 5),
     ("postgresql", 6),
     ("postgres", 5),
@@ -220,6 +244,14 @@ STACK_SIGNALS = [
     ("mlops", 6),
     ("machine learning", 8),
     ("deep learning", 7),
+    ("embedded", 7),
+    ("rtos", 6),
+    ("qnx", 8),
+    ("c++", 5),
+    ("c#", 6),
+    (".net", 6),
+    ("rust", 5),
+    ("golang", 4),
     ("rest api", 5),
     ("git", 3),
 ]
@@ -284,7 +316,7 @@ def classify_and_filter(
             stats["dropped_non_tech"] += 1
             continue
         if not ROLE_INCLUDE_RE.search(title_norm) and not (
-            ROLE_INCLUDE_RE.search(desc_norm[:400]) and JUNIOR_SIGNAL_RE.search(title_norm)
+            ROLE_INCLUDE_RE.search(desc_norm[:800]) and JUNIOR_SIGNAL_RE.search(title_norm)
         ):
             stats["dropped_irrelevant_role"] += 1
             continue
@@ -307,7 +339,7 @@ def classify_and_filter(
         is_tr = bool(TR_COUNTRY_RE.search(loc_norm) or TR_TARGET_CITIES_RE.search(loc_norm))
         is_tr_city = bool(TR_TARGET_CITIES_RE.search(loc_norm))
         is_tr_country_only = bool(re.fullmatch(r"(turkey|türkiye|turkiye)", loc_norm.strip(), re.IGNORECASE))
-        is_remote = job.is_remote or ("remote" in loc_lower) or ("worldwide" in loc_lower) or ("anywhere" in loc_lower)
+        is_remote = job.is_remote or bool(REMOTE_SIGNAL_RE.search(loc_norm))
         job.is_remote = is_remote
 
         loc_is_generic = not loc_norm.strip() or bool(GENERIC_REMOTE_LOC_RE.match(loc_norm.strip()))
