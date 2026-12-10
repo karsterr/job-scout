@@ -6,6 +6,7 @@ import sys
 
 from .config import load_settings
 from .db import JobDB
+from .email_alerts import fetch_email_alert_jobs
 from .filters import classify_and_filter
 from .notify import (
     ping_uptime_kuma,
@@ -51,7 +52,14 @@ def main(argv: list[str] | None = None) -> int:
     settings = load_settings(create_dirs=not args.dry_run)
 
     if args.dry_run:
-        raw_jobs = collect_all(settings.companies_path)
+        raw_jobs = list(
+            collect_all(
+                settings.companies_path,
+                jooble_api_key=settings.jooble_api_key,
+                jooble_queries=settings.jooble_queries,
+            )
+        )
+        raw_jobs.extend(fetch_email_alert_jobs(settings))
         filtered, stats = classify_and_filter(raw_jobs, max_age_days=settings.max_job_age_days)
         logger.info("Filter stats: %s", stats)
         print("Filter stats:", stats)
@@ -95,7 +103,14 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Pushed {pushed} stored rows to Google Sheets webhook.")
             return 0
 
-        raw_jobs = collect_all(settings.companies_path)
+        raw_jobs = list(
+            collect_all(
+                settings.companies_path,
+                jooble_api_key=settings.jooble_api_key,
+                jooble_queries=settings.jooble_queries,
+            )
+        )
+        raw_jobs.extend(fetch_email_alert_jobs(settings))
         filtered, stats = classify_and_filter(raw_jobs, max_age_days=settings.max_job_age_days)
         logger.info("Filter stats: %s", stats)
 

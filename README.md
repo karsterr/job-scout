@@ -9,11 +9,13 @@ Self-hosted, human-in-the-loop (HITL) job discovery and semantic scoring pipelin
 ## Architecture
 
 ```text
-Public ATS APIs, JSON Job Boards & RSS Feeds (54 ATS boards + 5 JSON feeds + 2 RSS feeds = 61 active sources)
+Public ATS APIs, JSON Job Boards, RSS Feeds, Jooble API & Gmail Alert IMAP (201 ATS boards + 6 JSON feeds + 7 RSS feeds = 214 active sources + 2 opt-in channels)
   ├── Concurrent httpx.AsyncClient + asyncio.Semaphore(8)
-  ├── Greenhouse (21) · Lever (9) · Ashby (23) · Workable (1)
-  ├── Arbeitnow · Remotive · RemoteOK · Jobicy · Himalayas
-  └── Public RSS/Atom feeds (WeWorkRemotely Programming, TÜBİTAK + configurable opt-in RSS hooks)
+  ├── Greenhouse (72) · Lever (11) · Ashby (79) · Workable (1) · SmartRecruiters (17) · Teamtailor (16) · Recruitee (5)
+  ├── Arbeitnow · Remotive · RemoteOK · Jobicy · Himalayas · WorkingNomads
+  ├── Public RSS/Atom feeds (WeWorkRemotely Programming/DevOps/Back-End/Full-Stack, BerlinStartupJobs, Python.org, TÜBİTAK)
+  ├── Opt-in Jooble Official REST API (JOOBLE_API_KEY — Turkey & Remote AI/ML/Python/Linux queries)
+  └── Opt-in Gmail Job-Alert IMAP Ingestion (read-only EXAMINE — LinkedIn, Kariyer.net, Indeed, Jooble & İŞKUR)
           │
           ▼
   Deterministic Hard Filter (zero LLM cost)
@@ -44,8 +46,12 @@ Public ATS APIs, JSON Job Boards & RSS Feeds (54 ATS boards + 5 JSON feeds + 2 R
 ## Key Engineering Choices
 
 - **Zero Auto-Apply (Human-in-the-Loop):** Automates high-signal discovery and structured triage while keeping every CV adaptation and submission decision human-reviewed.
-- **API & RSS-First over Scraping:** Queries public JSON ATS boards, remote job APIs, and standard RSS/Atom feeds concurrently via `httpx.AsyncClient` (`asyncio.Semaphore(8)`)—no headless browsers, no CAPTCHA bypassing, deterministic parsing.
-- **Why LinkedIn & Kamu Portals Are Not Scraped Directly:** LinkedIn recruiter posts are behind authentication and anti-bot/ToS restrictions, and Turkish public-sector portals (`kamuilan.sbb.gov.tr`, `ilan.gov.tr`, Kariyer Kapısı) do not expose official public RSS/JSON APIs. Instead of brittle scraping, `companies.json` includes verified public RSS feeds (e.g., `tubitak.gov.tr/rss.xml`), an optional opt-in Google News Turkish `bilişim personeli` RSS entry (disabled by default due to Google News rate limits), and clean manual search bookmarks:
+- **API, RSS & Email-Alert First over Scraping:** Queries public JSON/RSS ATS boards (Greenhouse, Lever, Ashby, Workable, SmartRecruiters, Teamtailor, Recruitee), remote job APIs, standard RSS/Atom feeds, and optional official REST/IMAP channels concurrently via `httpx.AsyncClient` (`asyncio.Semaphore(8)`)—no headless browsers, no CAPTCHA bypassing, deterministic parsing.
+- **Why LinkedIn, Kariyer.net & Kamu Portals Are Not Scraped Directly:** LinkedIn, Kariyer.net, Indeed, and Turkish public-sector portals (`kamuilan.sbb.gov.tr`, Kariyer Kapısı) enforce authentication or anti-bot/ToS restrictions. Instead of brittle scraping, `job-scout` combines:
+  1. **201 live-verified public ATS boards** (including Turkish tech/fintech/gaming companies and EU-relocation/Turkey subsidiaries via SmartRecruiters `country=tr`, Teamtailor, Recruitee, Lever, Ashby, and Greenhouse),
+  2. **Opt-in Jooble Official REST API** (`JOOBLE_API_KEY`),
+  3. **Opt-in Gmail Job-Alert IMAP Ingestion** (`JOB_ALERT_IMAP_ENABLED=true`, read-only `EXAMINE`) to ingest your own native LinkedIn, Kariyer.net, Indeed, Jooble, and İŞKUR alert emails straight into the SQLite dedup → Gemini scorer → Sheets/ntfy pipeline, and
+  4. Verified public RSS feeds (`tubitak.gov.tr/rss.xml`) plus clean manual bookmarks:
   - [Kariyer Kapısı (CBİKO)](https://isealimkariyerkapisi.cbiko.gov.tr/) — official Turkish public-sector / KPSS & sözleşmeli bilişim postings
   - [Kamu İlan (SBB)](https://kamuilan.sbb.gov.tr/) — public-sector recruitment announcements
   - [LinkedIn Jobs — Turkey Junior Software / AI / IT (Past 24h)](https://www.linkedin.com/jobs/search/?keywords=junior%20OR%20%22new%20grad%22%20%28python%20OR%20AI%20OR%20ML%20OR%20software%20OR%20bili%C5%9Fim%29&location=Turkey&f_TPR=r86400)
@@ -80,6 +86,42 @@ job-scout --stats        # Print DB summary & top 15 stored jobs
 job-scout -v             # Enable DEBUG logging
 ```
 
+## Optional Source Expansions (Zero Scraping)
+
+### 1. Jooble Official REST API (Free Key)
+
+Jooble aggregates listings from Turkish and European job boards (including Kariyer.net, Indeed, and local portals) via an official REST API (`POST https://jooble.org/api/{api_key}`).
+
+1. Request a free API key at [jooble.org/api/about](https://jooble.org/api/about).
+2. Add it to `.env`:
+   ```env
+   JOOBLE_API_KEY=your-jooble-api-key
+   # Optional: override default Turkey + Remote AI/ML/Python/Linux queries (semicolon-separated keywords@location)
+   # JOOBLE_QUERIES=AI ML Python@Turkey;Junior Software Engineer Python@Turkey;Linux DevOps Backend@Turkey;Junior Python AI ML@Remote
+   ```
+3. When `JOOBLE_API_KEY` is unset, `job-scout` logs an info message and skips Jooble cleanly.
+
+### 2. Gmail Job-Alert IMAP Ingestion (LinkedIn, Kariyer.net, Indeed, Jooble & İŞKUR)
+
+Instead of scraping login-walled job boards, enable their **native email job alerts** and let `job-scout` read them via Gmail IMAP in strictly **read-only mode** (`EXAMINE` + `BODY.PEEK[]` — never marks emails as read or modifies your inbox):
+
+1. Create saved job alerts (daily or instant) pointing to your Gmail address on:
+   - **LinkedIn Jobs** (`jobalerts-noreply@linkedin.com`)
+   - **Kariyer.net** (`kariyer.net`)
+   - **Indeed** (`alert@indeed.com`)
+   - **Jooble** (`jooble.org`) / **İŞKUR** (`iskur.gov.tr`)
+2. *(Recommended)* Create a Gmail filter that applies a label such as `JobAlerts` to emails from those senders so `job-scout` only scans that folder.
+3. Generate a Google **App Password** (requires 2-Step Verification; can reuse the same password used for SMTP digest) and enable IMAP in Gmail settings.
+4. Set in `.env`:
+   ```env
+   JOB_ALERT_IMAP_ENABLED=true
+   GMAIL_USER=you@gmail.com
+   GMAIL_APP_PASSWORD=xxxx xxxx xxxx xxxx
+   JOB_ALERT_IMAP_FOLDER=JobAlerts   # or INBOX
+   JOB_ALERT_LOOKBACK_DAYS=3
+   ```
+5. Test read-only without touching SQLite: `job-scout --dry-run -v`. Parsed postings enter the exact same filter, SQLite deduplication, Gemini scoring, Google Sheets, and ntfy pipeline with source tags `email:linkedin`, `email:kariyernet`, `email:indeed`, `email:jooble`, and `email:iskur`.
+
 ## Development, Tests & CI
 
 ```bash
@@ -109,21 +151,22 @@ job-scout/
 ├── pyproject.toml                 # Packaging, `job-scout` CLI entrypoint, ruff & pytest config
 ├── LICENSE                        # MIT License
 ├── .github/workflows/ci.yml       # GitHub Actions CI (ruff + pytest)
-├── companies.json                 # Target ATS boards (54), JSON feeds (5) & public RSS feeds
+├── companies.json                 # Target ATS boards (201), JSON feeds (6) & public RSS feeds (7 active)
 ├── apps_script_webhook.gs         # Google Sheets idempotent upsert webhook (Apps Script)
 ├── profile.example.md             # Candidate profile template (copy to gitignored profile.md)
-├── .env.example                   # Environment & threshold configuration template
+├── .env.example                   # Environment, Jooble API, Gmail IMAP & threshold configuration
 ├── requirements.txt               # Core dependencies (httpx, pydantic, google-genai, python-dotenv)
 ├── systemd/
 │   ├── job-scout.service          # Oneshot user service (Nice=10, MemoryMax=300M)
 │   └── job-scout.timer            # 5x daily schedule (08:00, 12:00, 15:00, 18:00, 22:00)
-├── tests/                         # Pytest unit test suite (filters, db, notify, scorer, sources, cli)
+├── tests/                         # Pytest unit test suite (filters, db, notify, scorer, sources, email_alerts, cli)
 └── src/job_scout/
     ├── __main__.py                # Module entrypoint (python -m job_scout)
     ├── main.py                    # CLI orchestration & flags (`job-scout`)
     ├── config.py                  # Settings dataclass & .env loader
     ├── models.py                  # JobPosting dataclass & Pydantic evaluation schemas
-    ├── sources.py                 # Concurrent async httpx collectors (Semaphore=8) + RSS/Atom parser
+    ├── sources.py                 # Concurrent async httpx collectors (7 ATS + 6 JSON + RSS + Jooble API)
+    ├── email_alerts.py            # Opt-in read-only Gmail IMAP job-alert ingestion (LinkedIn/Kariyer/Indeed/Jooble/İŞKUR)
     ├── filters.py                 # Freshness, seniority, role, experience, geo filters & pre-scoring
     ├── db.py                      # SQLite schema, deduplication & query helpers
     ├── scorer.py                  # Batched Gemini evaluator with key validation & 429/5xx retry

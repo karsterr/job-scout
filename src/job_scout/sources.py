@@ -10,16 +10,18 @@ import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from pathlib import Path
-from typing import Any, Awaitable, Callable, Dict, List, Optional
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Sequence, Tuple
 
 import httpx
 
+from .config import DEFAULT_JOOBLE_QUERIES
 from .models import JobPosting
 
 logger = logging.getLogger(__name__)
-USER_AGENT = "job-scout/0.2 (+https://github.com/karsterr)"
+USER_AGENT = "job-scout/0.3 (+https://github.com/karsterr)"
 TAG_RE = re.compile(r"<[^>]+>")
 DEFAULT_MAX_CONCURRENCY = 8
+TEAMTAILOR_LOC_NS = "{https://teamtailor.com/locations}"
 
 
 def strip_html(raw: str | None, max_len: int = 3500) -> str:
@@ -47,8 +49,13 @@ def parse_dt(value: Any) -> Optional[datetime]:
             return None
         if s.isdigit():
             return parse_dt(int(s))
+        iso_candidate = s
+        if iso_candidate.upper().endswith(" UTC"):
+            iso_candidate = iso_candidate[:-4].strip() + "+00:00"
+        elif iso_candidate.endswith("Z"):
+            iso_candidate = iso_candidate[:-1] + "+00:00"
         try:
-            dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
+            dt = datetime.fromisoformat(iso_candidate)
             return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
         except Exception:
             pass
@@ -84,6 +91,9 @@ def parse_rss_xml(xml_text: str, feed_cfg: Dict[str, Any]) -> List[JobPosting]:
     default_loc = str(feed_cfg.get("default_location") or "").strip()
     default_remote = bool(feed_cfg.get("is_remote", False))
     split_title_company = bool(feed_cfg.get("split_title_company", False))
+    title_company_sep = str(feed_cfg.get("title_company_separator") or (":" if split_title_company else ""))
+    company_after_sep = bool(feed_cfg.get("company_after_separator", False))
+    extract_prefix_location = bool(feed_cfg.get("extract_prefix_location", False))
     region_tag = str(feed_cfg.get("region") or "").strip()
 
     jobs: List[JobPosting] = []
@@ -96,18 +106,32 @@ def parse_rss_xml(xml_text: str, feed_cfg: Dict[str, Any]) -> List[JobPosting]:
             continue
         company = default_company
         title = raw_title
-        if split_title_company and ":" in raw_title:
-            left, right = raw_title.split(":", 1)
-            if left.strip() and right.strip():
-                company = left.strip()
-                title = right.strip()
+        if title_company_sep and title_company_sep in raw_title:
+            if company_after_sep:
+                left, right = raw_title.rsplit(title_company_sep, 1)
+                if left.strip() and right.strip():
+                    title = left.strip()
+                    company = right.strip()
+            else:
+                left, right = raw_title.split(title_company_sep, 1)
+                if left.strip() and right.strip():
+                    company = left.strip()
+                    title = right.strip()
 
         link = (item.findtext("link") or "").strip()
         guid = (item.findtext("guid") or link or raw_title).strip()
-        desc = strip_html(item.findtext("description") or "")
+        raw_desc = item.findtext("description") or ""
+        prefix_loc = ""
+        if extract_prefix_location and raw_desc:
+            idx = raw_desc.find("<")
+            if idx > 0:
+                candidate = html.unescape(raw_desc[:idx]).strip()
+                if 2 <= len(candidate) <= 100:
+                    prefix_loc = candidate
+        desc = strip_html(raw_desc)
         pub = parse_dt(item.findtext("pubDate"))
         item_region = (item.findtext("region") or "").strip()
-        location = item_region or default_loc
+        location = item_region or prefix_loc or default_loc
         category = (item.findtext("category") or "").strip()
         tags = [t for t in (region_tag, category) if t]
 
@@ -295,6 +319,270 @@ async def fetch_workable(client: httpx.AsyncClient, company: Dict[str, str]) -> 
     return jobs
 
 
+def parse_smartrecruiters_postings(data: Dict[str, Any], company: Dict[str, Any]) -> List[JobPosting]:
+    """Parse SmartRecruiters public postings JSON payload into JobPosting objects."""
+    slug = str(company["slug"])
+    company_name = str(company["name"])
+    region = str(company.get("region") or "").strip()
+    jobs: List[JobPosting] = []
+    for item in data.get("content", []) or []:
+        if not isinstance(item, dict):
+            continue
+        title = (item.get("name") or "").strip()
+        if not title:
+            continue
+        ext_id = str(item.get("id") or item.get("uuid") or "")
+        if not ext_id:
+            continue
+
+        loc_obj = item.get("location") or {}
+        full_loc = re.sub(r",\s*,+", ",", (loc_obj.get("fullLocation") or "").strip()).strip(" ,")
+        if not full_loc:
+            loc_parts = [
+                str(loc_obj.get("city") or "").strip(),
+                str(loc_obj.get("region") or "").strip(),
+                str(loc_obj.get("country") or "").strip().upper(),
+            ]
+            full_loc = ", ".join(p for p in loc_parts if p)
+
+        is_remote = bool(loc_obj.get("remote")) or ("remote" in f"{title} {full_loc}".lower())
+        if is_remote and full_loc and "remote" not in full_loc.lower():
+            full_loc = f"Remote ({full_loc})"
+        elif is_remote and not full_loc:
+            full_loc = "Remote"
+
+        company_obj = item.get("company") or {}
+        identifier = str(company_obj.get("identifier") or slug)
+        posting_url = str(item.get("postingUrl") or "").strip()
+        if not posting_url:
+            posting_url = f"https://jobs.smartrecruiters.com/{identifier}/{ext_id}"
+
+        dept = str((item.get("department") or {}).get("label") or "").strip()
+        func = str((item.get("function") or {}).get("label") or "").strip()
+        exp = str((item.get("experienceLevel") or {}).get("label") or "").strip()
+        emp = str((item.get("typeOfEmployment") or {}).get("label") or "").strip()
+        industry = str((item.get("industry") or {}).get("label") or "").strip()
+        work_mode = "Remote" if is_remote else ("Hybrid" if loc_obj.get("hybrid") else "")
+
+        job_ad_text = ""
+        job_ad = item.get("jobAd")
+        if isinstance(job_ad, dict):
+            sections = job_ad.get("sections") or {}
+            if isinstance(sections, dict):
+                parts = [
+                    strip_html((sec or {}).get("text", ""), 1200)
+                    for sec in sections.values()
+                    if isinstance(sec, dict) and sec.get("text")
+                ]
+                job_ad_text = " ".join(p for p in parts if p)
+
+        meta_summary = " | ".join(p for p in (dept, func, exp, emp, industry, work_mode) if p)
+        desc = (f"{meta_summary} {job_ad_text}".strip() if job_ad_text else meta_summary)[:3500]
+        tags = [t for t in (region, dept, exp, work_mode.lower()) if t]
+
+        jobs.append(
+            JobPosting(
+                source="smartrecruiters",
+                external_id=ext_id,
+                company=company_name,
+                title=title,
+                location=full_loc,
+                url=posting_url,
+                description=desc,
+                published_at=parse_dt(item.get("releasedDate")),
+                is_remote=is_remote,
+                tags=tags,
+            )
+        )
+    return jobs
+
+
+async def fetch_smartrecruiters(client: httpx.AsyncClient, company: Dict[str, Any]) -> List[JobPosting]:
+    """Fetch public postings from SmartRecruiters JSON API.
+
+    Supports optional `country` (single country-filtered query) or `countries`
+    (list of extra country codes such as ["tr"] queried in addition to the latest
+    global/default postings, deduplicated by external_id).
+    """
+    slug = str(company["slug"])
+    limit = int(company.get("limit", 100))
+    base_url = f"https://api.smartrecruiters.com/v1/companies/{slug}/postings"
+
+    query_params_list: List[Dict[str, Any]] = []
+    single_country = str(company.get("country") or "").strip().lower()
+    extra_countries = [str(c).strip().lower() for c in (company.get("countries") or []) if str(c).strip()]
+
+    if single_country:
+        query_params_list.append({"limit": limit, "country": single_country})
+    else:
+        query_params_list.append({"limit": limit})
+        for cc in extra_countries:
+            query_params_list.append({"limit": limit, "country": cc})
+
+    jobs: List[JobPosting] = []
+    seen_ids: set[str] = set()
+    for params in query_params_list:
+        resp = await client.get(base_url, params=params)
+        if resp.status_code != 200:
+            logger.warning("SmartRecruiters %s (%s) returned %s", slug, params.get("country", "all"), resp.status_code)
+            continue
+        for job in parse_smartrecruiters_postings(resp.json(), company):
+            if job.external_id not in seen_ids:
+                seen_ids.add(job.external_id)
+                jobs.append(job)
+    return jobs
+
+
+def parse_teamtailor_rss(xml_text: str, company: Dict[str, Any]) -> List[JobPosting]:
+    """Parse Teamtailor public jobs.rss XML feed into JobPosting objects."""
+    if not xml_text or not xml_text.strip():
+        return []
+    try:
+        root = ET.fromstring(xml_text)
+    except ET.ParseError as exc:
+        logger.warning("Teamtailor XML parse failed for %s: %s", company.get("slug", "teamtailor"), exc)
+        return []
+
+    company_name = str(company["name"])
+    region = str(company.get("region") or "").strip()
+    default_loc = str(company.get("default_location") or "").strip()
+    jobs: List[JobPosting] = []
+
+    for item in root.findall(".//item"):
+        title = (item.findtext("title") or "").strip()
+        if not title:
+            continue
+        link = (item.findtext("link") or "").strip()
+        guid = (item.findtext("guid") or link or title).strip()
+        desc = strip_html(item.findtext("description") or "")
+        pub = parse_dt(item.findtext("pubDate"))
+        remote_status = (item.findtext("remoteStatus") or "").strip().lower()
+        dept = (item.findtext(f"{TEAMTAILOR_LOC_NS}department") or "").strip()
+        role = (item.findtext(f"{TEAMTAILOR_LOC_NS}role") or "").strip()
+
+        loc_strings: List[str] = []
+        locs_el = item.find(f"{TEAMTAILOR_LOC_NS}locations")
+        if locs_el is not None:
+            for loc_el in locs_el.findall(f"{TEAMTAILOR_LOC_NS}location"):
+                city = (loc_el.findtext(f"{TEAMTAILOR_LOC_NS}city") or "").strip()
+                country = (loc_el.findtext(f"{TEAMTAILOR_LOC_NS}country") or "").strip()
+                loc_name = (loc_el.findtext(f"{TEAMTAILOR_LOC_NS}name") or "").strip()
+                if city and country:
+                    entry = f"{city}, {country}"
+                else:
+                    entry = loc_name or city or country
+                if entry and entry not in loc_strings:
+                    loc_strings.append(entry)
+
+        location = " / ".join(loc_strings[:3]) if loc_strings else default_loc
+        is_remote = remote_status in {"fully", "remote", "true"} or ("remote" in f"{title} {location}".lower())
+        if is_remote and location and "remote" not in location.lower():
+            location = f"Remote ({location})"
+        elif is_remote and not location:
+            location = "Remote"
+
+        tags = [t for t in (region, dept, role, remote_status) if t and t != "none"]
+        jobs.append(
+            JobPosting(
+                source="teamtailor",
+                external_id=_short_id(guid),
+                company=company_name,
+                title=title,
+                location=location.strip(),
+                url=link,
+                description=desc,
+                published_at=pub,
+                is_remote=is_remote,
+                tags=tags,
+            )
+        )
+    return jobs
+
+
+async def fetch_teamtailor(client: httpx.AsyncClient, company: Dict[str, Any]) -> List[JobPosting]:
+    slug = str(company["slug"])
+    url = f"https://{slug}.teamtailor.com/jobs.rss"
+    resp = await client.get(url)
+    if resp.status_code != 200:
+        logger.warning("Teamtailor %s returned %s", slug, resp.status_code)
+        return []
+    return parse_teamtailor_rss(resp.text, company)
+
+
+def parse_recruitee_offers(data: Dict[str, Any], company: Dict[str, Any]) -> List[JobPosting]:
+    """Parse Recruitee public /api/offers/ JSON payload into JobPosting objects."""
+    company_name = str(company["name"])
+    region = str(company.get("region") or "").strip()
+    jobs: List[JobPosting] = []
+
+    for item in data.get("offers", []) or []:
+        if not isinstance(item, dict):
+            continue
+        status = str(item.get("status") or "published").strip().lower()
+        if status and status != "published":
+            continue
+        title = (item.get("title") or "").strip()
+        if not title:
+            continue
+        ext_id = str(item.get("id") or item.get("slug") or "")
+        if not ext_id:
+            continue
+
+        city = str(item.get("city") or "").strip()
+        country = str(item.get("country") or "").strip()
+        city_country = ", ".join(p for p in (city, country) if p)
+        raw_loc = str(item.get("location") or "").strip()
+        is_remote = bool(item.get("remote")) or ("remote" in f"{raw_loc} {title}".lower())
+
+        if city_country and city_country.lower() not in raw_loc.lower():
+            if is_remote:
+                loc = f"Remote ({city_country})"
+            else:
+                loc = city_country
+        else:
+            loc = raw_loc or city_country
+            if is_remote and loc and "remote" not in loc.lower():
+                loc = f"Remote ({loc})"
+            elif is_remote and not loc:
+                loc = "Remote"
+
+        desc_parts = [
+            strip_html(item.get("description") or "", 2200),
+            strip_html(item.get("requirements") or "", 1300),
+        ]
+        desc = " ".join(p for p in desc_parts if p)[:3500]
+        dept = str(item.get("department") or "").strip()
+        exp = str(item.get("experience_code") or "").strip()
+        item_tags = [str(t) for t in (item.get("tags") or [])[:4] if t]
+        tags = [t for t in ([region, dept, exp] + item_tags) if t]
+
+        jobs.append(
+            JobPosting(
+                source="recruitee",
+                external_id=ext_id,
+                company=company_name,
+                title=title,
+                location=loc.strip(),
+                url=str(item.get("careers_url") or item.get("careers_apply_url") or "").strip(),
+                description=desc,
+                published_at=parse_dt(item.get("published_at") or item.get("created_at")),
+                is_remote=is_remote,
+                tags=tags,
+            )
+        )
+    return jobs
+
+
+async def fetch_recruitee(client: httpx.AsyncClient, company: Dict[str, Any]) -> List[JobPosting]:
+    slug = str(company["slug"])
+    url = f"https://{slug}.recruitee.com/api/offers/"
+    resp = await client.get(url)
+    if resp.status_code != 200:
+        logger.warning("Recruitee %s returned %s", slug, resp.status_code)
+        return []
+    return parse_recruitee_offers(resp.json(), company)
+
+
 async def fetch_arbeitnow(client: httpx.AsyncClient) -> List[JobPosting]:
     """Europe/Germany focused free JSON API with explicit remote & visa tags."""
     url = "https://www.arbeitnow.com/api/job-board-api"
@@ -440,6 +728,137 @@ async def fetch_himalayas(client: httpx.AsyncClient) -> List[JobPosting]:
     return jobs
 
 
+async def fetch_workingnomads(client: httpx.AsyncClient) -> List[JobPosting]:
+    """Public remote jobs JSON API from Working Nomads."""
+    url = "https://www.workingnomads.com/api/exposed_jobs/"
+    resp = await client.get(url)
+    if resp.status_code != 200:
+        logger.warning("WorkingNomads returned %s", resp.status_code)
+        return []
+    data = resp.json()
+    if not isinstance(data, list):
+        return []
+    jobs: List[JobPosting] = []
+    for item in data[:100]:
+        if not isinstance(item, dict) or not item.get("title"):
+            continue
+        link = str(item.get("url") or "").strip()
+        raw_tags = str(item.get("tags") or "")
+        tag_list = [t.strip() for t in raw_tags.split(",") if t.strip()][:5]
+        category = str(item.get("category_name") or "").strip()
+        loc = str(item.get("location") or "Worldwide").strip() or "Worldwide"
+        jobs.append(
+            JobPosting(
+                source="workingnomads",
+                external_id=_short_id(link or f"{item.get('company_name', '')}:{item.get('title', '')}"),
+                company=(item.get("company_name") or "").strip() or "Unknown",
+                title=(item.get("title") or "").strip(),
+                location=loc,
+                url=link,
+                description=strip_html(item.get("description") or ""),
+                published_at=parse_dt(item.get("pub_date")),
+                is_remote=True,
+                tags=[t for t in (["global-remote", category] + tag_list) if t],
+            )
+        )
+    return jobs
+
+
+def parse_jooble_queries(raw_queries: Sequence[str] | None) -> List[Tuple[str, str]]:
+    """Parse 'keywords@location' query strings into (keywords, location) tuples."""
+    source_queries = raw_queries if raw_queries is not None else DEFAULT_JOOBLE_QUERIES
+    parsed: List[Tuple[str, str]] = []
+    for entry in source_queries:
+        cleaned = str(entry).strip()
+        if not cleaned:
+            continue
+        if "@" in cleaned:
+            kw, loc = cleaned.split("@", 1)
+            kw, loc = kw.strip(), loc.strip()
+        else:
+            kw, loc = cleaned, ""
+        if kw:
+            parsed.append((kw, loc))
+    return parsed
+
+
+def parse_jooble_response(data: Dict[str, Any], query_location: str = "") -> List[JobPosting]:
+    """Parse Jooble Official REST API JSON response into JobPosting objects."""
+    jobs: List[JobPosting] = []
+    for item in data.get("jobs", []) or []:
+        if not isinstance(item, dict):
+            continue
+        title = (item.get("title") or "").strip()
+        if not title:
+            continue
+        link = str(item.get("link") or "").strip()
+        ext_id = str(item.get("id") or _short_id(link or title))
+        company = (item.get("company") or item.get("source") or "Unknown").strip()
+        location = (item.get("location") or query_location or "").strip()
+        snippet = strip_html(item.get("snippet") or "")
+        job_type = str(item.get("type") or "").strip()
+        orig_source = str(item.get("source") or "").strip()
+        is_remote = "remote" in f"{title} {location} {query_location}".lower()
+        tags = [t for t in ("jooble", query_location.lower(), orig_source, job_type) if t]
+
+        jobs.append(
+            JobPosting(
+                source="jooble",
+                external_id=ext_id,
+                company=company,
+                title=title,
+                location=location,
+                url=link,
+                description=snippet,
+                published_at=parse_dt(item.get("updated")),
+                is_remote=is_remote,
+                tags=tags,
+            )
+        )
+    return jobs
+
+
+async def fetch_jooble(
+    client: httpx.AsyncClient,
+    api_key: str,
+    queries: Sequence[str] | None = None,
+) -> List[JobPosting]:
+    """Fetch jobs from the Jooble Official REST API (opt-in via JOOBLE_API_KEY)."""
+    key = (api_key or "").strip()
+    if not key:
+        logger.info("Jooble API skipped (JOOBLE_API_KEY not set)")
+        return []
+
+    parsed_queries = parse_jooble_queries(queries)
+    url = f"https://jooble.org/api/{key}"
+    all_jobs: List[JobPosting] = []
+    seen_ids: set[str] = set()
+
+    for keywords, location in parsed_queries:
+        payload: Dict[str, Any] = {"keywords": keywords, "page": "1"}
+        if location:
+            payload["location"] = location
+        try:
+            resp = await client.post(url, json=payload)
+        except Exception as exc:
+            logger.warning("Jooble query '%s@%s' failed: %s", keywords, location, exc)
+            continue
+        if resp.status_code != 200:
+            logger.warning("Jooble query '%s@%s' returned %s", keywords, location, resp.status_code)
+            continue
+        try:
+            data = resp.json()
+        except ValueError as exc:
+            logger.warning("Jooble query '%s@%s' returned invalid JSON: %s", keywords, location, exc)
+            continue
+        for job in parse_jooble_response(data, query_location=location):
+            if job.external_id not in seen_ids:
+                seen_ids.add(job.external_id)
+                all_jobs.append(job)
+
+    return all_jobs
+
+
 async def fetch_rss_feed(client: httpx.AsyncClient, feed_cfg: Dict[str, Any]) -> List[JobPosting]:
     url = str(feed_cfg.get("url") or "").strip()
     slug = str(feed_cfg.get("slug") or "rss").strip()
@@ -455,6 +874,8 @@ async def fetch_rss_feed(client: httpx.AsyncClient, feed_cfg: Dict[str, Any]) ->
 async def collect_all_async(
     companies_path: Path,
     max_concurrency: int = DEFAULT_MAX_CONCURRENCY,
+    jooble_api_key: str = "",
+    jooble_queries: Sequence[str] | None = None,
 ) -> List[JobPosting]:
     cfg = json.loads(companies_path.read_text(encoding="utf-8"))
     sem = asyncio.Semaphore(max_concurrency)
@@ -486,6 +907,9 @@ async def collect_all_async(
             ("lever", fetch_lever),
             ("ashby", fetch_ashby),
             ("workable", fetch_workable),
+            ("smartrecruiters", fetch_smartrecruiters),
+            ("teamtailor", fetch_teamtailor),
+            ("recruitee", fetch_recruitee),
         ):
             for company in cfg.get(provider, []):
                 label = f"{provider}/{company['slug']}"
@@ -498,6 +922,7 @@ async def collect_all_async(
             ("remoteok", fetch_remoteok),
             ("jobicy", fetch_jobicy),
             ("himalayas", fetch_himalayas),
+            ("workingnomads", fetch_workingnomads),
         ):
             if feeds.get(name):
                 tasks.append(_bounded(f"feed/{name}", lambda f=fn: f(client)))
@@ -507,6 +932,16 @@ async def collect_all_async(
                 slug = rss_cfg.get("slug") or rss_cfg.get("name") or "rss"
                 tasks.append(_bounded(f"rss/{slug}", lambda rc=rss_cfg: fetch_rss_feed(client, rc)))
 
+        if jooble_api_key.strip():
+            tasks.append(
+                _bounded(
+                    "api/jooble",
+                    lambda key=jooble_api_key, q=jooble_queries: fetch_jooble(client, key, q),
+                )
+            )
+        else:
+            logger.info("Jooble API skipped (JOOBLE_API_KEY not set)")
+
         results = await asyncio.gather(*tasks)
 
     all_jobs: List[JobPosting] = []
@@ -515,6 +950,18 @@ async def collect_all_async(
     return all_jobs
 
 
-def collect_all(companies_path: Path, max_concurrency: int = DEFAULT_MAX_CONCURRENCY) -> List[JobPosting]:
+def collect_all(
+    companies_path: Path,
+    max_concurrency: int = DEFAULT_MAX_CONCURRENCY,
+    jooble_api_key: str = "",
+    jooble_queries: Sequence[str] | None = None,
+) -> List[JobPosting]:
     """Synchronous CLI wrapper over concurrent async collection."""
-    return asyncio.run(collect_all_async(companies_path, max_concurrency=max_concurrency))
+    return asyncio.run(
+        collect_all_async(
+            companies_path,
+            max_concurrency=max_concurrency,
+            jooble_api_key=jooble_api_key,
+            jooble_queries=jooble_queries,
+        )
+    )

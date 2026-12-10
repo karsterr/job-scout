@@ -31,7 +31,7 @@ NON_TECH_TITLE_RE = re.compile(
 # Role inclusion keywords (AI/ML, Software, Backend, Data, Cloud/SRE, QA, Embedded, IT/Bilişim)
 ROLE_INCLUDE_RE = re.compile(
     r"\b("
-    r"ai|ml|machine learning|deep learning|computer vision|nlp|llm|mlops|"
+    r"ai|ml|artificial intelligence|machine learning|deep learning|computer vision|nlp|llm|mlops|"
     r"data scientist|data engineer|data analyst|analytics engineer|bi engineer|bi developer|"
     r"python|backend|back-end|frontend|front-end|full[- ]?stack|"
     r"software engineer|software developer|software programmer|software specialist|"

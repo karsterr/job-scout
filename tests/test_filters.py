@@ -207,6 +207,7 @@ def test_junior_title_overrides_high_exp_in_description() -> None:
         "QA Automation Engineer",
         "Forward Deployed Engineer",
         "Embedded RTOS Engineer",
+        "Artificial Intelligence Engineer",
     ],
 )
 def test_expanded_role_inclusion_titles(title: str) -> None:

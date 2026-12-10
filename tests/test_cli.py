@@ -95,6 +95,7 @@ def test_extract_external_id_preserves_composite_source_and_colons() -> None:
         ("greenhouse", "Acme", "12345"),
         ("rss:weworkremotely", "Acme", "abc123def456"),
         ("rss:remote-eu", "Foo: Bar Inc", "urn:job:9988"),
+        ("email:linkedin", "Anatolia Labs", "4123456789"),
     ]
     for source, company, ext_id in cases:
         posting = JobPosting(

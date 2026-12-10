@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 
 @dataclass
 class JobPosting:
-    source: str                 # greenhouse | lever | ashby | workable | arbeitnow | remotive | remoteok
+    source: str                 # greenhouse | lever | ashby | workable | smartrecruiters | teamtailor | recruitee | jooble | arbeitnow | remotive | remoteok | jobicy | himalayas | workingnomads | rss:<slug> | email:<provider>
     external_id: str
     company: str
     title: str
